@@ -1,0 +1,51 @@
+# Homebot channels
+
+Homebot channels connects homebot bots to Slack. DM a bot's own Slack app and a separate "[Slack] DM" chat in the bot's workspace answers in the DM; the main chat stays yours in Paseo. @mention it in a channel and it answers in a thread from a separate side chat. Scheduled runs post their results to Slack.
+
+## How it works
+
+- Each bot gets its own Slack app, connected over Socket Mode, so the computer needs no public address. DMing the app means talking to that bot.
+- Only one Slack user, the owner, is listened to. You claim the bot by DMing it once and tapping "That's me" in Paseo; until then a DM gets one reply (at most every 10 minutes per sender) saying so. A second bot in a workspace where you already own a bot on this host links you by itself. Messages from anyone else are dropped before any work is done.
+- **DMs** go to one "[Slack] DM - first words" chat in the bot's workspace, never the main chat. Messages keep going to it until it has been idle for 3 days or you send `!new`; then it is archived (History finds it) and the next DM opens a fresh one.
+- **DM threads**: replying in a thread under any DM message (yours, the bot's answer, or a scheduled post) opens a "[Slack] DM thread - first words" chat of its own that already holds the thread so far; the bot answers in that thread, and later replies there reach the same chat.
+- **Channels**: an @mention starts a thread with its own side chat, never the main chat. An @mention inside an existing thread also forwards that thread's earlier messages (the first message plus the latest 50, up to about 20,000 characters, with a note on what was left out). Later replies in the thread reach the same side chat without another @mention. Replying under the bot's own channel post (for example a scheduled push) opens a side chat that already holds the post.
+- **Side chats** (channel and DM threads) are titled "[Slack] #channel - first words" or "[Slack] DM thread - first words". After 3 days without activity they are archived; Paseo's History still finds them by title. A later reply in that thread reopens the same chat with its history. The main chat is never archived by this plugin.
+- Messages sent while the bot is busy wait and are answered together in its next turn. The final reply is posted back as Markdown, split into parts when it is long. A reply of exactly `NO_REPLY` posts nothing.
+- Reactions show progress: 👀 when Paseo accepts the message, then ✅ (answered or deliberately silent), ❌ (failed, with a one-line reason) or ⏹ (stopped).
+- A message that is exactly `stop` or `停` (also `!stop`) interrupts the running turn. Paseo's own stop button works too.
+- **Session commands**, typed as a whole message (in a channel thread after an @mention if the bot is not in the thread yet), act only on the chat behind that DM or thread: `!new` (also `!clear`, `!reset`) starts over: the top-level DM chat is archived and your next DM opens a fresh one, while a thread's chat keeps the thread and goes on with an empty context (Claude's `/clear`). `!compact` runs Claude's own compaction and replies with the size before. Slack treats a leading `/` as its own command and blocks slash commands in threads, hence `!`.
+- When a turn started from Slack waits for a permission, the bot posts one "⏸ Waiting for approval in Paseo: <tool>" line. Approve it in Paseo; there are no Approve or Deny buttons in Slack.
+- **Files**: pictures you send are shown to the model; every file is saved under the bot folder's `inbox/slack/` (up to 8 files of 20 MB each per message) and listed for the chat.
+- **Workers**: when a chat hands work to a worker, the result is posted later in the same DM or thread, unless you typed in the Paseo app since.
+- **Sending**: bot chats get a `slack_send` tool to post a message or a file to the current conversation, the owner's DM, or a channel the bot was invited to. Only files inside the bot folder or the system temp folder can be sent; that guards against accidental uploads, not against a chat that can read a file and post its text.
+
+## Scheduled runs
+
+The plugin does not create schedules; use Paseo's own. A scheduled run of a bot posts its final reply to your DM. To post it elsewhere, put one line at the end of the schedule prompt:
+
+- `Slack: C0123ABCD` (a channel ID; works for private channels and files), or `Slack: #public-name` (text only)
+- `Slack: dm` (the default) or `Slack: none`
+
+Put the line last, because Paseo names each run after the prompt's first line. A run that replies `NO_REPLY` posts nothing. A run that fails or stops sends you a one-line ⚠️ DM, and a reply for a channel the bot was not invited to comes to your DM with a hint. Create bot schedules with `--mode auto`: without a mode, a run uses Claude's default mode and waits in Paseo at every permission prompt. When a run waits for approval, you get a "⏸ Scheduled run … is waiting for approval in Paseo" DM.
+
+## Setup
+
+1. Settings › Plugins › Homebot channels › Slack lists the homebot bots on this host. The same card, for one bot, is the "Slack" tab of that bot's Explorer (homebot's Bot tab has a "Slack…" button that opens it).
+2. Create the app from the prefilled manifest link (or copy the manifest), install it to your workspace, and paste two tokens: the Bot User OAuth Token (`xoxb-…`) and an App-Level Token (`xapp-…`) with `connections:write`.
+3. Verify & save checks both tokens and the app's permissions. Missing permissions are named, with the events to subscribe to and the manifest keys that add them.
+4. DM the bot in Slack, then tap "That's me" (skipped for a second bot in the same workspace).
+5. Run `/invite @bot` in each channel the bot should listen in or post to.
+
+An app created elsewhere, for example by Orca, can be reused by pasting its tokens. Turning on Socket Mode for that app moves its events away from Orca.
+
+The app asks for `chat:write`, `im:history`, `channels:history`, `groups:history`, `channels:read`, `groups:read`, `reactions:write`, `files:read` and `files:write`, and subscribes to `message.im`, `message.channels` and `message.groups`. It has no slash commands, no interactivity and no permission to post in channels it was not invited to.
+
+Requires Paseo 0.19.1 or later and the homebot plugin. Runs on the computer that hosts the bot.
+
+## Data and limits
+
+- Tokens are stored in this host's Paseo plugin settings only, never in the bot folder, logs or replies. Paseo apps connected to this host read and write those settings, so the tokens reach those apps too. Revoking the tokens in Slack is the real kill switch.
+- Owner messages, the history of threads the owner brings the bot into, owner files and the chats' replies pass between Slack and the bot's chats. Files are saved in the bot folder (`inbox/` is git-ignored). Nothing is sent anywhere else.
+- Give each bot one host. A second computer connected to the same app gets a share of the messages; the screen warns when Slack reports another connection.
+- Messages sent while the computer is off for more than about five minutes are lost. A missing 👀 means "send it again".
+- Known limits: Slack message links are not read, and the DM chat's context is its own: it does not see what you discussed in the main chat beyond the bot's memory files. A Slack message redelivered after the plugin restarts is not answered twice, but can get its 👀 back. Voice clips are saved as files; the model cannot listen to them.

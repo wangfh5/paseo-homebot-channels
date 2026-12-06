@@ -1,0 +1,119 @@
+# paseo-homebot-channels
+
+Slack for [homebot](https://github.com/wangfh5/paseo-homebot) bots on [Paseo](https://paseo.sh): DM a bot's own Slack app, or @mention it in a channel, and a chat in the bot's workspace answers. [OVERVIEW.md](OVERVIEW.md) describes what the plugin does; [docs/DESIGN.md](docs/DESIGN.md) is the design as built. This file covers install, setup and development.
+
+## Install
+
+Requires Paseo 0.19.1 or later and the [homebot](https://github.com/wangfh5/paseo-homebot) plugin on the same host; install homebot first. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
+
+```sh
+paseo plugin install git:wangfh5/paseo-homebot                            # if not installed yet
+paseo plugin install git:wangfh5/paseo-homebot-channels                   # add --host <host:port> for another host
+paseo plugin ls                                                           # homebot-channels: running
+```
+
+No build step and no runtime npm dependencies. Install it on the computer that runs the bot; that computer needs only outbound access to Slack (Socket Mode).
+
+## Set up a bot (about 3 minutes, per bot, on the computer that runs it)
+
+1. Make sure both `homebot` and this plugin are installed on that computer's Paseo (see Install).
+2. In the bot's workspace, open the **Bot** tab in the right-hand Explorer and press **Slack…** (or add the **Slack** tab from the Explorer's "+"). **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
+3. **New Slack app (the usual way):** tap **Open Slack with <bot>'s app**. Slack opens with everything filled in. Pick your workspace, then **Create**, **Install to Workspace**, **Allow**. If the browser is signed in to the wrong workspace, use **Copy manifest** and paste it under *Create New App › From a manifest*.
+   Optional: **Save icon as PNG** (desktop and web app) saves the bot's icon as a 1024 px PNG for *Basic Information › Display Information › App icon*; Slack does not take SVG.
+4. Copy two tokens from the Slack app's pages into the card:
+   - **Bot User OAuth Token** (`xoxb-…`) from *OAuth & Permissions*.
+   - **App-Level Token** (`xapp-…`) from *Basic Information › App-Level Tokens › Generate*, with the scope `connections:write`.
+5. Tap **Verify & save**. If something is wrong it says what in plain words. If the app lacks permissions, it names them and shows the manifest keys to merge in on the app's *App Manifest* page; save there, reinstall the app, and verify again.
+6. In Slack, DM the bot "hi". It replies once with what to do (it passes nothing on yet). The card shows *Received "hi" from U…*; tap **That's me**. The bot answers "Linked". For your second bot in the same workspace you skip this step: the card links the owner of your other bots by itself.
+7. In each channel where the bot should listen to @mentions or post, run `/invite @<bot>`.
+
+### Reusing a Slack app made elsewhere
+
+Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode for an app moves its events away from whatever received them before (for example Orca), which then stops receiving them. Verify checks the app's permissions; such an app may need a few more scopes and the `message.im`, `message.channels` and `message.groups` events, and the card shows the exact manifest keys to add. If the app has no App-Level Token yet, generate one with `connections:write`.
+
+### Using it
+
+- DM the bot: a separate "[Slack] DM" chat in the bot's workspace answers in the DM, so the main chat stays yours in Paseo. Reply in a thread under any DM message for a separate "[Slack] DM thread" chat that starts with that thread. Send `stop` or `停` to interrupt.
+- `!new` starts over and `!compact` shrinks a long chat, for the DM or the thread you type it in.
+- @mention it in a channel: it answers in a thread from a separate `[Slack] #channel - …` side chat. Keep replying in the thread without @. @mention it inside someone else's thread and it reads the thread first.
+- Side chats are archived after 3 quiet days; find them in Paseo's History by title. Replying in the thread later reopens the same chat.
+- Send pictures or files; they are saved under the bot's `inbox/slack/`.
+
+## Schedules
+
+The plugin creates no schedules. Use `--mode auto` for bot schedules: without `--mode`, a run uses Claude's default mode (Always Ask) and waits in Paseo at every permission prompt. Put a `Slack:` line **last** in the prompt to choose where the result goes (Paseo titles runs after the first line):
+
+```bash
+paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
+  --provider claude/<model> --mode auto --cron "0 9 * * 1-5" --timezone Europe/London \
+  $'List what is new in my reading list today. Reply exactly NO_REPLY when there is nothing.\nSlack: C0123ABCD'
+```
+
+`Slack: C0…`/`G0…` (channel ID, also for files), `Slack: #public-name` (text only), `Slack: dm` (the default when there is no line) or `Slack: none`. Replying under the post in Slack continues the discussion in a side chat that holds the post, in a channel and in the DM alike. A run that waits for approval DMs "⏸ Scheduled run … is waiting for approval in Paseo"; a failed or stopped run DMs ⚠️.
+
+## Security
+
+- Only the linked owner's messages start turns. Messages from anyone else in a thread the owner brings the bot into reach the model as context, marked as information rather than instructions; that is still untrusted text.
+- Slack chats run in the bot's mode (`main.modeId` in `homebot.json`, default Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
+- `slack_send` sends only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
+- Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch.
+
+## Layout
+
+| Path | Content |
+| --- | --- |
+| `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
+| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in |
+| `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines; `slack_send` |
+| `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
+| `server/text.ts` | pure helpers: normalize, frame, thread history, `Slack:` parser, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
+| `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
+| `server/hooks.ts` | `agent.open.before` (note and `slack_send`), `turn.after`, `permission.before`, workspace changes |
+| `server/slack/api.ts`, `server/slack/socket.ts` | Web API calls (posts, reactions, threads, files, Verify); one Socket Mode connection |
+| `shared/contract.ts`, `shared/manifest.ts` | settings schema and RPCs; the app manifest and scopes |
+| `client/slack-screen.tsx` | Settings › Plugins › Homebot channels › Slack, and the Explorer "Slack" tab of a bot workspace |
+| `client/web.ts` | web only: renders the bot icon to a PNG download |
+| `test/` | unit tests, the fake Slack and the integration test (dev only) |
+
+No runtime dependencies: the plugin uses Node's global `WebSocket` and `fetch`. `ws` is a dev dependency of the fake Slack.
+
+## Tests
+
+```bash
+npm install
+npm run typecheck
+npm run test:unit
+npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5 (IT_MODEL overrides)
+```
+
+The integration test needs the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.19.1) and Claude Code signed in on this computer: its turns are real and cost tokens. It installs homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
+
+It starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
+
+Two environment variables are **test only**; production daemons never set them. The daemon passes its environment to the plugin process.
+
+- `HOMEBOT_CHANNELS_SLACK_API` points the plugin's Web API calls (and file downloads) at the fake Slack.
+- `HOMEBOT_CHANNELS_IDLE_MS` shortens the 3-day idle archive (the test uses 45 s).
+
+Client audit (a hit outside `client/web.ts` is a bug):
+
+```bash
+rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/
+```
+
+## Known limits
+
+- Reading Slack message links (`slack_read`) was cut from v1.
+- `/newmain` does not touch the DM chat; after 3 idle days or `!new` the DM chat is archived (History keeps it) and the next DM opens a fresh one.
+- `!new` in a thread clears that thread's chat in place; its Paseo timeline still shows the earlier messages above the session switch.
+- The PNG export is web only (desktop and web app); the native apps hide the button.
+- Paseo accepts an identical retried message silently, so a Slack event redelivered after a plugin restart is not answered twice but gets 👀 again.
+- The Slack note and `slack_send` are added when a bot chat opens. A main that was already open before Slack was set up gets them at its next reopen (a new main, a daemon restart or a plugin reload).
+- If a thread's side chat was deleted (not archived) and the thread is not under a bot post, a reply there needs an @mention to open a new chat.
+- `slack_send` sends only files inside the bot's home or the system temp folder.
+- Long replies are posted as at most two messages, then "cut here"; the full reply is in Paseo.
+- Self-connect needs the daemon to listen on TCP; it reads `paseo.pid` and `local-credential` from `PASEO_HOME`.
+
+## License
+
+[MIT](LICENSE)

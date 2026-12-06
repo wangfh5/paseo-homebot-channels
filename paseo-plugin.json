@@ -1,0 +1,9 @@
+{
+  "id": "homebot-channels",
+  "name": "Homebot channels",
+  "description": "Talk to your homebot bots from Slack: DMs and threads get their own chats in the bot's workspace, with !new and !compact; the main chat stays yours. Requires the homebot plugin.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.1"
+  }
+}

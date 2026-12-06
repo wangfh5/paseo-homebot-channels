@@ -1,0 +1,184 @@
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import type { PaseoApi } from "./handle";
+
+// Views of homebot's data (bot workspaces, turns) and the Slack chats in a bot's workspace.
+
+export interface HomebotMeta {
+  botId: string;
+  home: string;
+  mainAgentId?: string | null;
+  role?: string;
+}
+
+/** `metadata.homebot` when it has homebot's shape; anything else is "not a bot". */
+export function homebotOf(metadata: unknown): HomebotMeta | null {
+  const hb = (metadata as { homebot?: Record<string, unknown> } | null | undefined)?.homebot;
+  return hb && typeof hb.botId === "string" && typeof hb.home === "string" ? (hb as unknown as HomebotMeta) : null;
+}
+
+interface Marker {
+  name?: unknown;
+  emoji?: unknown;
+  main?: { model?: unknown; modeId?: unknown };
+}
+
+/** `homebot.json`; empty when it cannot be read. */
+function marker(home: string): Marker {
+  try {
+    return JSON.parse(readFileSync(join(home, "homebot.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/** `homebot.json`'s emoji and name; the folder name when it has none. */
+function botName(home: string) {
+  const { name, emoji } = marker(home);
+  return typeof name === "string" && name ? `${typeof emoji === "string" ? `${emoji} ` : ""}${name}` : basename(home);
+}
+
+export interface LiveBot {
+  botId: string;
+  workspaceId: string;
+  home: string;
+  name: string;
+  slug: string;
+}
+
+/** The bots whose workspace is live on this daemon. */
+export async function liveBots(paseo: PaseoApi): Promise<LiveBot[]> {
+  const out: LiveBot[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const res = await paseo.workspaces.list({ page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+    for (const w of res.entries) {
+      const hb = homebotOf(w.metadata);
+      if (!hb || w.archivingAt) continue;
+      // The slug becomes the Slack @name, which must be ASCII.
+      const slug = basename(hb.home).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "homebot";
+      out.push({ botId: hb.botId, workspaceId: w.id, home: hb.home, name: botName(hb.home), slug });
+    }
+    cursor = res.pageInfo.nextCursor ?? undefined;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/** The bot's icon.svg, or null when it has none. */
+export async function botIcon(paseo: PaseoApi, botId: string) {
+  const bot = (await liveBots(paseo)).find((b) => b.botId === botId);
+  if (!bot) throw new Error("This bot is not live on this host");
+  try {
+    return readFileSync(join(bot.home, "icon.svg"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// --- Slack chats, bound by a label: one per channel thread, and one for the DM (apart from the main chat)
+
+export const THREAD_LABEL = "homebot-channels.thread";
+/**
+ * Agent metadata homebot's Bots row reads: true while the chat's last reply reached the owner in Slack, so its
+ * unread finish in Paseo is not news; false after a reply that stayed in Paseo.
+ */
+const DELIVERED_KEY = "homebotDelivered";
+
+export async function setDelivered(paseo: PaseoApi, agentId: string, delivered: boolean, metadata?: Readonly<Record<string, unknown>>) {
+  if (metadata && (metadata[DELIVERED_KEY] === true) === delivered) return;
+  await paseo.agents.ref(agentId).setMetadata({ [DELIVERED_KEY]: delivered });
+}
+const SOURCE_LABEL = "homebot-channels.source";
+
+/** The chat bound to `key`, archived ones included unless `includeArchived` is false (a send unarchives it). */
+export async function sideChatFor(paseo: PaseoApi, key: string, includeArchived = true) {
+  const { entries } = await paseo.agents.list({ filter: { labels: { [THREAD_LABEL]: key }, includeArchived } });
+  return entries.map((e) => e.agent).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.id ?? null;
+}
+
+/**
+ * A new side chat in the bot's workspace, with the main chat's model and mode from `homebot.json`. homebot stamps
+ * it `side`, so it gets the bot's rules. Not a background agent: History must list it once archived.
+ */
+export async function createSideChat(
+  paseo: PaseoApi,
+  bot: LiveBot,
+  o: { key: string; title: string; frame: string; messageId: string; images: { data: string; mimeType: string }[] },
+) {
+  const main = marker(bot.home).main ?? {};
+  let model = typeof main.model === "string" ? main.model : null;
+  if (!model) {
+    const { models } = await paseo.providers.listModels("claude");
+    model = (models?.find((m) => m.isDefault) ?? models?.[0])?.id ?? null;
+    if (!model) throw new Error("no Claude model on this host");
+  }
+  const agent = await paseo.workspaces.ref(bot.workspaceId).agents.create({
+    config: { provider: `claude/${model}`, modeId: typeof main.modeId === "string" ? main.modeId : "auto" },
+    title: o.title,
+    labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: "slack" },
+    prompt: o.frame,
+    clientMessageId: o.messageId,
+    ...(o.images.length ? { images: o.images } : {}),
+  });
+  return agent.id;
+}
+
+/**
+ * Archives Slack side chats untouched for longer than `idleMs`, oldest first. Not running includes "closed": Paseo
+ * closes an idle runtime after an hour and every agent at a daemon stop. History still finds them; a reply unarchives.
+ */
+export async function archiveIdle(paseo: PaseoApi, idleMs: number) {
+  const { entries } = await paseo.agents.list({
+    filter: { labels: { [SOURCE_LABEL]: "slack" }, statuses: ["idle", "closed", "error"] },
+    sort: [{ key: "updated_at", direction: "asc" }],
+  });
+  for (const { agent } of entries) {
+    if (Date.now() - Date.parse(agent.updatedAt) < idleMs) continue;
+    await paseo.agents.ref(agent.id).archive();
+    console.log(`[channels] archived idle side chat ${agent.id}`);
+  }
+}
+
+type Page = Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["timeline"]["refetch"]>>;
+export type TurnEntry = Page["entries"][number];
+
+/**
+ * The timeline entries of one turn, or of the latest turn when `turnId` is null. A tail read is empty when a
+ * newer turn started before it, so up to five older pages are read too. Null if not found.
+ */
+export async function readTurn(paseo: PaseoApi, agentId: string, turnId: string | null): Promise<TurnEntry[] | null> {
+  const timeline = paseo.agents.ref(agentId).timeline;
+  let page = await timeline.refetch({ direction: "tail", limit: 50, wholeTurns: true });
+  const want = turnId ?? page.entries.findLast((e) => e.turnId)?.turnId;
+  if (!want) return null;
+  for (let i = 1; ; i++) {
+    const items = page.entries.filter((e) => e.turnId === want);
+    if (items.length) return items;
+    if (i >= 5 || !page.hasOlder || !page.startCursor) return null;
+    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: 50, wholeTurns: true });
+  }
+}
+
+/** A worker's finished, errored, closed or needs-permission notice (not a message from another agent). */
+export const isNotice = (e: TurnEntry) => e.item.type === "tool_call" && e.item.callId.startsWith("paseo-agent-message:") && e.item.name !== "agent_message";
+
+export const userTexts = (items: TurnEntry[]) => items.flatMap((e) => (e.item.type === "user_message" ? [e.item.text] : []));
+
+/** An agent's first user message (its prompt) or its latest one, read at most six pages back; null if none. */
+export async function userText(paseo: PaseoApi, agentId: string, which: "first" | "last") {
+  const timeline = paseo.agents.ref(agentId).timeline;
+  let page = await timeline.refetch({ direction: "tail", limit: 100 });
+  let found: string | null = null;
+  for (let i = 0; ; i++) {
+    const texts = userTexts(page.entries);
+    found = (which === "first" ? texts[0] : texts.at(-1)) ?? found;
+    if ((which === "last" && found) || i >= 5 || !page.hasOlder || !page.startCursor) return found;
+    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: 100 });
+  }
+}
+
+export function lastAssistantText(items: TurnEntry[]) {
+  const last = items.findLast((e) => e.item.type === "assistant_message")?.item;
+  return last?.type === "assistant_message" ? last.text : null;
+}

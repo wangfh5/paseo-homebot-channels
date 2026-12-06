@@ -1,0 +1,43 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { archiveIdle, botIcon } from "./server/bots";
+import { capture, closeSelfConnection, currentHandle, onFirstHandle, selfConnectSoon } from "./server/handle";
+import { registerHooks } from "./server/hooks";
+import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
+import { verify } from "./server/slack/api";
+import { botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "./shared/contract";
+
+export default function contribute(server: PluginServerContext) {
+  setNotifications(server.notifications);
+
+  // Invalid settings leave every connector off; hooks keep working.
+  const settings = server.registerSettings(slackSettings);
+  const apply = (state: Awaited<ReturnType<typeof settings.read>>) => {
+    if (state.status !== "ready") console.error("[channels] settings invalid; Slack stays off:", state.error);
+    setSettings(state.status === "ready" ? state.values : null);
+    selfConnectSoon(anyConfigured);
+  };
+  const unsubscribe = settings.subscribe(apply);
+  void settings.read().then(apply, (error) => console.error("[channels] settings read failed:", String(error)));
+  onFirstHandle(() => void sync());
+
+  server.handle(botsRpc, async (_input, { paseo }) => (capture(paseo), botList(paseo)));
+  server.handle(verifyRpc, async ({ botToken, appToken }, { paseo }) => (capture(paseo), verify(botToken, appToken)));
+  server.handle(linkRpc, async ({ botId, userId }, { paseo }) => (capture(paseo), link(botId, userId)));
+  server.handle(iconRpc, async ({ botId }, { paseo }) => (capture(paseo), { svg: await botIcon(paseo, botId) }));
+  server.handle(testMessageRpc, async ({ botId }, { paseo }) => (capture(paseo), testMessage(botId)));
+  registerHooks(server);
+
+  // Slack side chats idle for 3 days are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
+  const idleMs = Number(process.env.HOMEBOT_CHANNELS_IDLE_MS) || 3 * 86_400_000;
+  const sweep = setInterval(() => {
+    const paseo = currentHandle();
+    if (paseo) archiveIdle(paseo, idleMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
+  }, Math.min(3_600_000, idleMs / 2));
+
+  return () => {
+    clearInterval(sweep);
+    unsubscribe();
+    closeSelfConnection();
+    stopAll();
+  };
+}
