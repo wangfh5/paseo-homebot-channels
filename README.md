@@ -2,6 +2,8 @@
 
 Slack for [homebot](https://github.com/wangfh5/paseo-homebot) bots on [Paseo](https://paseo.sh): DM a bot's own Slack app, or @mention it in a channel, and a chat in the bot's workspace answers. [OVERVIEW.md](OVERVIEW.md) describes what the plugin does; [docs/DESIGN.md](docs/DESIGN.md) is the design as built. This file covers install, setup and development.
 
+![Slack connection settings](assets/slack-connected.png)
+
 ## Install
 
 Requires Paseo 0.19.1 or later and the [homebot](https://github.com/wangfh5/paseo-homebot) plugin on the same host; install homebot first. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
