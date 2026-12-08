@@ -56,7 +56,7 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 ## Security
 
 - Only the linked owner's messages start turns. Messages from anyone else in a thread the owner brings the bot into reach the model as context, marked as information rather than instructions; that is still untrusted text.
-- Slack chats run in the bot's mode (`main.modeId` in `homebot.json`, default Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
+- Slack chats run on the bot's main provider, model and mode (`main` in `homebot.json`; default Claude in Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
 - `slack_send` sends only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
 - Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch.
 

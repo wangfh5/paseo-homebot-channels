@@ -73,7 +73,7 @@ Thread history comes from `conversations.replies` (up to 1,000 messages): the ro
 
 ### 4.3 Side chats
 
-- Created with `workspace.agents.create` in the bot workspace: provider `claude/<homebot.json main.model, else Paseo's default Claude model>`, mode `main.modeId` (default `auto`), labels `homebot-channels.thread` and `homebot-channels.source:"slack"`, title `[Slack] #<channel> - <first 40 characters>`, the first frame as `prompt` with `clientMessageId`, pictures as `images`. Never `background`, so History lists them.
+- Created with `workspace.agents.create` in the bot workspace: provider `<homebot.json main.provider, default claude>/<main.model, else that provider's default model>`, mode `main.modeId` (default `auto` for Claude; omitted for a provider without modes), labels `homebot-channels.thread` and `homebot-channels.source:"slack"`, title `[Slack] #<channel> - <first 40 characters>`, the first frame as `prompt` with `clientMessageId`, pictures as `images`. Never `background`, so History lists them.
 - homebot's `agent.create.before` stamps them `role:"side"` (cwd = the bot home), so they get the bot's rules and show in the Bot panel.
 - Idle archive: a timer (hourly) lists `{labels:{source:"slack"}, statuses:["idle","closed","error"]}`, oldest first, and archives each whose `updatedAt` is more than 3 days old. "closed" matters: Paseo closes an idle runtime after an hour and every agent at a daemon stop. History finds archived chats by title ("[Slack]", "#general", words of the first message, typos). The main chat has no such label and is never archived by this plugin.
 - A later reply in an archived thread is sent to the same chat; Paseo unarchives and resumes it with its history. A new chat seeded with the thread history is opened only when none exists.
@@ -185,7 +185,7 @@ Text uses `chat.postMessage`; files use upload v2 (`files.getUploadURLExternal`,
 
 ## 6. Interaction with homebot
 
-Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.homebot.role`, the label `paseo.schedule-id`, `homebot.json` (`name`, `emoji`, `main.model`, `main.modeId`). Writes: side chats it creates (labels, archive), agent metadata `homebotDelivered`, files under `<home>/inbox/`. Never `homebot.json`, `metadata.homebot` or schedules. No homebot change is needed.
+Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.homebot.role`, the label `paseo.schedule-id`, `homebot.json` (`name`, `emoji`, `main.provider`, `main.model`, `main.modeId`). Writes: side chats it creates (labels, archive), agent metadata `homebotDelivered`, files under `<home>/inbox/`. Never `homebot.json`, `metadata.homebot` or schedules. No homebot change is needed.
 
 ## 7. Known limits
 

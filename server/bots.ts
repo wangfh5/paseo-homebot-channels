@@ -20,7 +20,7 @@ export function homebotOf(metadata: unknown): HomebotMeta | null {
 interface Marker {
   name?: unknown;
   emoji?: unknown;
-  main?: { model?: unknown; modeId?: unknown };
+  main?: { provider?: unknown; model?: unknown; modeId?: unknown };
 }
 
 /** `homebot.json`; empty when it cannot be read. */
@@ -98,8 +98,10 @@ export async function sideChatFor(paseo: PaseoApi, key: string, includeArchived 
 }
 
 /**
- * A new side chat in the bot's workspace, with the main chat's model and mode from `homebot.json`. homebot stamps
- * it `side`, so it gets the bot's rules. Not a background agent: History must list it once archived.
+ * A new side chat in the bot's workspace, with the main chat's provider, model and mode from `homebot.json`
+ * (homebot's rules: provider unset = claude, model unset = the provider's default, mode unset = `auto` for
+ * claude, and no mode for a provider without modes). homebot stamps it `side`, so it gets the bot's rules.
+ * Not a background agent: History must list it once archived.
  */
 export async function createSideChat(
   paseo: PaseoApi,
@@ -107,14 +109,17 @@ export async function createSideChat(
   o: { key: string; title: string; frame: string; messageId: string; images: { data: string; mimeType: string }[] },
 ) {
   const main = marker(bot.home).main ?? {};
+  const provider = typeof main.provider === "string" && main.provider ? main.provider : "claude";
   let model = typeof main.model === "string" ? main.model : null;
   if (!model) {
-    const { models } = await paseo.providers.listModels("claude");
+    const { models } = await paseo.providers.listModels(provider);
     model = (models?.find((m) => m.isDefault) ?? models?.[0])?.id ?? null;
-    if (!model) throw new Error("no Claude model on this host");
+    if (!model) throw new Error(`no ${provider} model on this host`);
   }
+  let modeId = typeof main.modeId === "string" ? main.modeId : provider === "claude" ? "auto" : undefined;
+  if (modeId && provider !== "claude" && !(await paseo.providers.listModes(provider)).modes?.length) modeId = undefined;
   const agent = await paseo.workspaces.ref(bot.workspaceId).agents.create({
-    config: { provider: `claude/${model}`, modeId: typeof main.modeId === "string" ? main.modeId : "auto" },
+    config: { provider: `${provider}/${model}`, ...(modeId ? { modeId } : {}) },
     title: o.title,
     labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: "slack" },
     prompt: o.frame,
