@@ -20,7 +20,7 @@ export function homebotOf(metadata: unknown): HomebotMeta | null {
 interface Marker {
   name?: unknown;
   emoji?: unknown;
-  main?: { provider?: unknown; model?: unknown; modeId?: unknown };
+  main?: { provider?: unknown; model?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
 }
 
 /** `homebot.json`; empty when it cannot be read. */
@@ -110,16 +110,18 @@ export async function createSideChat(
 ) {
   const main = marker(bot.home).main ?? {};
   const provider = typeof main.provider === "string" && main.provider ? main.provider : "claude";
-  let model = typeof main.model === "string" ? main.model : null;
-  if (!model) {
-    const { models } = await paseo.providers.listModels(provider);
-    model = (models?.find((m) => m.isDefault) ?? models?.[0])?.id ?? null;
-    if (!model) throw new Error(`no ${provider} model on this host`);
-  }
+  const want = typeof main.model === "string" ? main.model : null;
+  const { models } = await paseo.providers.listModels(provider);
+  const pick = want ? models?.find((m) => m.id === want) : (models?.find((m) => m.isDefault) ?? models?.[0]);
+  if (!pick) throw new Error(want ? `${provider} has no model ${want} on this host` : `no ${provider} model on this host`);
+  const model = pick.id;
+  // The main's thinking option when this model has it; homebot checked it when it was saved.
+  const thinking = typeof main.thinkingOptionId === "string" ? main.thinkingOptionId : undefined;
+  const thinkingOptionId = thinking && pick.thinkingOptions?.some((t) => t.id === thinking) ? thinking : undefined;
   let modeId = typeof main.modeId === "string" ? main.modeId : provider === "claude" ? "auto" : undefined;
   if (modeId && provider !== "claude" && !(await paseo.providers.listModes(provider)).modes?.length) modeId = undefined;
   const agent = await paseo.workspaces.ref(bot.workspaceId).agents.create({
-    config: { provider: `${provider}/${model}`, ...(modeId ? { modeId } : {}) },
+    config: { provider: `${provider}/${model}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) },
     title: o.title,
     labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: "slack" },
     prompt: o.frame,
