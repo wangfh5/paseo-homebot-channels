@@ -109,10 +109,10 @@ A whole message `!new` / `!clear` / `!reset` or `!compact` (also with `！` or `
 | Where | `!new` | `!compact` |
 | --- | --- | --- |
 | Top-level DM | Archive the DM chat; the next DM opens a fresh one | `run("/compact", {activeTurnBehavior:"queue"})` on the DM chat |
-| A thread with a bound chat | `run("/clear", …)`: Claude starts a new session on the same agent, so the thread stays bound and the rules prompt stays | Same as the DM |
+| A thread with a bound chat | Like Paseo's own `/clear`, on every harness: `createSideChat` with no frame binds a new empty chat to the thread key (same title), then the old one is archived; `sideChatFor` picks the newest bound chat | Same as the DM |
 | No chat yet (a mention, or a DM thread never answered) | "Nothing to start over here yet." | "Nothing to compact here yet." |
 
-Claude Code handles `/clear` and `/compact` itself; Paseo passes them through and shows a session switch or a `compaction` item. The reply is a fixed line ("✨ Started over: …", "🗜️ Compacted (was about Nk tokens). …" from the turn's `compaction.preTokens`, or "❌ Couldn't …"), posted where a reply would go, with 👀 then ✅/❌. These turns carry no frame, so §5 posts nothing for them. In a channel thread the bot is not part of, a bare `!new` is ignored like any other message.
+Claude Code, Codex, pi and Antigravity all list a `compact` command (`agent.commands()`); a harness without one gets "❌ Couldn't compact: this chat's harness has no compaction command". They report it differently: Claude Code puts a completed `compaction` item in the same turn, Codex completes it a few seconds after the turn in a turn of its own, and pi answers "[Error] …" when it refuses (e.g. a session too small), so `compactionAfter` polls the items after the latest `/compact` message for up to two minutes. The reply is a fixed line ("✨ Started over: …", "🗜️ Compacted (was about Nk tokens). …" from `compaction.preTokens` where the harness gives it, or "❌ Couldn't …"), posted where a reply would go, with 👀 then ✅/❌. These turns carry no frame, so §5 posts nothing for them. In a channel thread the bot is not part of, a bare `!new` is ignored like any other message.
 
 ### 4.7 Socket Mode and the Paseo handle
 

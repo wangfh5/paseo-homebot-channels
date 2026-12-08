@@ -106,7 +106,8 @@ export async function sideChatFor(paseo: PaseoApi, key: string, includeArchived 
 export async function createSideChat(
   paseo: PaseoApi,
   bot: LiveBot,
-  o: { key: string; title: string; frame: string; messageId: string; images: { data: string; mimeType: string }[] },
+  // No frame: an empty chat bound to the thread, for `!new` on a harness without /clear.
+  o: { key: string; title: string; frame?: string; messageId?: string; images?: { data: string; mimeType: string }[] },
 ) {
   const main = marker(bot.home).main ?? {};
   const provider = typeof main.provider === "string" && main.provider ? main.provider : "claude";
@@ -124,9 +125,8 @@ export async function createSideChat(
     config: { provider: `${provider}/${model}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) },
     title: o.title,
     labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: "slack" },
-    prompt: o.frame,
-    clientMessageId: o.messageId,
-    ...(o.images.length ? { images: o.images } : {}),
+    ...(o.frame ? { prompt: o.frame, clientMessageId: o.messageId } : {}),
+    ...(o.images?.length ? { images: o.images } : {}),
   });
   return agent.id;
 }

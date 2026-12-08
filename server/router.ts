@@ -2,7 +2,7 @@ import type { PluginHookAgent, PluginNotifications } from "@getpaseo/plugin/serv
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BotSlack, ConnectorStatus, SlackSettings } from "../shared/contract";
-import { type LiveBot, createSideChat, homebotOf, liveBots, readTurn, setDelivered, sideChatFor } from "./bots";
+import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
 import { type PaseoApi, currentHandle } from "./handle";
 import { type SlackMessage, channelName, download, finish, post, react, replies } from "./slack/api";
 import { SlackSocket } from "./slack/socket";
@@ -197,12 +197,13 @@ async function deliver(run: Running, e: Message) {
   let target: string | null;
   let context: string | undefined;
   let create: { key: string; title: string } | null = null;
+  let key: string;
 
   const command = sessionCommand(text);
   if (dm && !inThread) {
     // Top-level DMs have their own chat, apart from the main chat. Once archived (idle, or !new) it stays in
     // History, and the next DM opens a fresh one.
-    const key = `slack:${teamId}:${run.bot.botId}:${e.channel}:dm`;
+    key = `slack:${teamId}:${run.bot.botId}:${e.channel}:dm`;
     target = await sideChatFor(paseo, key, false);
     if (!target && !command) create = { key, title: sideTitle("DM", text) };
   } else {
@@ -210,7 +211,7 @@ async function deliver(run: Running, e: Message) {
     // mentioned or the thread is under its post; every thread in the DM is the owner talking to the bot.
     const mentioned = (e.text ?? "").includes(`<@${botUserId}>`);
     if (!dm && !inThread && !mentioned) return;
-    const key = `slack:${teamId}:${run.bot.botId}:${e.channel}:${rootTs}`;
+    key = `slack:${teamId}:${run.bot.botId}:${e.channel}:${rootTs}`;
     target = await sideChatFor(paseo, key);
     if (!target && !dm && !mentioned && e.parent_user_id !== botUserId) return;
     if (!target && !command) {
@@ -219,7 +220,7 @@ async function deliver(run: Running, e: Message) {
       create = { key, title: sideTitle(dm ? "DM thread" : `#${await channelName(botToken, e.channel)}`, text) };
     }
   }
-  if (command) return runCommand(run, e, command, target, dm && !inThread);
+  if (command) return runCommand(run, e, command, target, dm && !inThread, key);
 
   // 👀 first: a fast turn's ✅ must not land before it.
   await react(botToken, e.channel, e.ts, "seen");
@@ -253,13 +254,37 @@ async function deliver(run: Running, e: Message) {
   }
 }
 
+/** Whether the chat's harness offers a slash command (`compact` on Claude Code, Codex, pi and Antigravity). */
+async function hasCommand(agentId: string, name: string) {
+  const { commands } = await currentHandle()!.agents.ref(agentId).commands();
+  return commands.some((c) => c.name === name);
+}
+
+/**
+ * The outcome of the chat's latest /compact. Harnesses report it differently: Claude Code in the same turn, Codex a
+ * few seconds later in a turn of its own, pi as an "[Error] ..." reply when it refuses, so this polls the items after it.
+ */
+async function compactionAfter(agentId: string): Promise<{ preTokens?: number }> {
+  const timeline = currentHandle()!.agents.ref(agentId).timeline;
+  for (let i = 0; i < 60; i++) {
+    const { entries } = await timeline.refetch({ direction: "tail", limit: 30 });
+    const at = entries.findLastIndex((e) => e.item.type === "user_message" && e.item.text.trim() === "/compact");
+    for (const { item } of at < 0 ? [] : entries.slice(at + 1)) {
+      if (item.type === "compaction" && item.status === "completed") return item;
+      if (item.type === "assistant_message" && /^\s*\[Error\]/.test(item.text)) throw new Error(item.text.trim().replace(/^\[Error\]\s*/, ""));
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error("no compaction happened");
+}
+
 /**
  * `!new` and `!compact` for the chat behind this Slack conversation (never the main chat), answered in place.
- * The top-level DM chat is archived, so the next DM opens a fresh one; a thread's chat stays bound to the thread and
- * gets Claude's own /clear. /compact is Claude's own compaction. Both turns carry no Slack frame, so nothing else
- * posts from them.
+ * `!new` works like Paseo's own /clear on every harness: the chat is archived and a fresh one takes its place (a
+ * top-level DM's next message opens it; a thread gets a new empty chat bound to it, and the newest bound chat wins).
+ * `!compact` sends the harness's own /compact. These turns carry no Slack frame, so nothing else posts from them.
  */
-async function runCommand(run: Running, e: Message, command: SessionCommand, target: string | null, dmChat: boolean) {
+async function runCommand(run: Running, e: Message, command: SessionCommand, target: string | null, dmChat: boolean, key: string) {
   const paseo = currentHandle()!;
   const { botToken } = run.cfg;
   const threadTs = e.thread_ts ?? (dmChat ? undefined : e.ts);
@@ -273,16 +298,19 @@ async function runCommand(run: Running, e: Message, command: SessionCommand, tar
     else if (command === "new" && dmChat) {
       await agent.archive();
       text = `✨ Started over: your next message opens a fresh "[Slack] DM" chat. The old one stays in Paseo's History.`;
+    } else if (command === "new") {
+      const old = await agent.refresh();
+      await createSideChat(paseo, run.bot, { key, title: old?.agent.title ?? sideTitle("DM thread", "") });
+      await agent.archive();
+      text = "✨ Started over: this thread goes on in a fresh chat. The old one stays in Paseo's History.";
+    } else if (command === "compact" && !(await hasCommand(target!, "compact"))) {
+      throw new Error("this chat's harness has no compaction command");
     } else {
-      const result = await agent.run(command === "new" ? "/clear" : "/compact", { activeTurnBehavior: "queue", timeoutMs: 600_000 });
+      const result = await agent.run("/compact", { activeTurnBehavior: "queue", timeoutMs: 600_000 });
       if (result.status !== "idle") throw new Error(result.error || result.status);
-      if (command === "new") text = "✨ Started over: this thread goes on with a fresh context.";
-      else {
-        const done = (await readTurn(paseo, target!, null))?.map((x) => x.item).find((i) => i.type === "compaction" && i.status === "completed");
-        if (!done) throw new Error("no compaction happened");
-        const before = done.type === "compaction" && done.preTokens ? ` (was about ${Math.round(done.preTokens / 1000)}k tokens)` : "";
-        text = `🗜️ Compacted${before}. The chat goes on with a summary of what came before.`;
-      }
+      const done = await compactionAfter(target!);
+      const before = done.preTokens ? ` (was about ${Math.round(done.preTokens / 1000)}k tokens)` : "";
+      text = `🗜️ Compacted${before}. The chat goes on with a summary of what came before.`;
     }
   } catch (error) {
     console.error(`[channels] !${command} failed:`, String(error));
