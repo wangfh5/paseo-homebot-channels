@@ -8,5 +8,12 @@
   ],
   "requirements": {
     "paseo": ">=0.19.1"
+  },
+  "icon": "assets/icon.png",
+  "translations": {
+    "zh-CN": {
+      "name": "Homebot 消息渠道",
+      "description": "在 Slack 里和 homebot 的 bot 对话：私信和话题各自在 bot 的工作区里有独立对话，支持 !new 和 !compact；主对话仍归你所有。需要 homebot 插件。"
+    }
   }
 }

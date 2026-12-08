@@ -1,0 +1,51 @@
+# Homebot 消息渠道
+
+Homebot 消息渠道把 homebot 的 bot 接到 Slack。私信 bot 自己的 Slack 应用，bot 工作区里一个单独的"[Slack] DM"对话会在私信里回答；主对话仍然只归你在 Paseo 里用。在频道里 @ 它，它会用一个单独的次对话在话题里回答。定时任务的结果也会发到 Slack。
+
+## 工作方式
+
+- 每个 bot 有自己的 Slack 应用，通过 Socket Mode 连接，所以电脑不需要公网地址。私信这个应用就是在和这个 bot 说话。
+- 只听一个 Slack 用户，也就是主人。你先私信 bot 一次，再在 Paseo 里点"That's me"认领它；在那之前，私信只会收到一条说明（每个发送者最多每 10 分钟一条）。同一个 workspace 里你已经在本机拥有一个 bot 时，第二个 bot 会自动认你。其他人的消息在做任何处理之前就被丢弃。
+- **私信**进入 bot 工作区里的一个"[Slack] DM - 开头几个字"对话，绝不进主对话。消息会一直进这个对话，直到它闲置 3 天或你发送 `!new`；然后它被归档（History 能找到），下一条私信开一个新的。
+- **私信话题**：在任何一条私信消息下面回复成话题（你的、bot 的回答或定时推送），会开一个自己的"[Slack] DM thread - 开头几个字"对话，里面已经带着这个话题到目前为止的内容；bot 在该话题里回答，之后在那里的回复也进同一个对话。
+- **频道**：一次 @ 会开一个话题和它自己的次对话，绝不进主对话。在已有话题里 @ 它，还会把该话题之前的消息一起转过来（第一条加最近 50 条，最多约 20,000 个字符，并注明省略了什么）。之后话题里的回复不用再 @ 也会进同一个次对话。在 bot 自己的频道帖子（比如定时推送）下面回复，会开一个已经带着该帖子的次对话。
+- **次对话**（频道话题和私信话题）的标题是"[Slack] #频道 - 开头几个字"或"[Slack] DM thread - 开头几个字"。闲置 3 天后归档；Paseo 的 History 仍能按标题找到。之后在那个话题里回复，会重新打开同一个对话并带着历史。本插件从不归档主对话。
+- bot 忙的时候发来的消息会排队，在它下一轮一起回答。最终回复以 Markdown 发回，太长会拆成几段。恰好是 `NO_REPLY` 的回复不发任何东西。
+- 表情回应显示进度：Paseo 接收消息时 👀，然后 ✅（已回答或有意不回答）、❌（失败，附一行原因）或 ⏹（已停止）。
+- 一条恰好是 `stop` 或 `停`（也可以是 `!stop`）的消息会打断正在进行的一轮。Paseo 自己的停止按钮也可以。
+- **会话命令**，作为整条消息输入（如果 bot 还不在频道话题里，要在 @ 之后输入），只作用于这条私信或这个话题背后的对话：`!new`（也可以 `!clear`、`!reset`）重新开始：顶层私信对话被归档，你的下一条私信开一个新的；话题的对话则保留话题，以空上下文继续（Claude Code 的 `/clear`）。`!compact` 运行 Claude Code 自己的压缩，并回复压缩前的大小。这两个命令发送的是 Claude Code 的命令，所以在话题里的 `!new` 和 `!compact` 只在 bot 的对话跑在 Claude Code 上时有效；顶层私信的 `!new` 在任何 harness 上都有效。Slack 会把开头的 `/` 当作自己的命令，并且禁止在话题里用斜杠命令，所以用 `!`。
+- 从 Slack 发起的一轮在等待权限时，bot 会发一行"⏸ Waiting for approval in Paseo: <工具>"。请在 Paseo 里批准；Slack 里没有批准或拒绝按钮。
+- **文件**：你发的图片会给模型看；每个文件都保存在 bot 文件夹的 `inbox/slack/` 下（每条消息最多 8 个文件，每个 20 MB），并列给对话。
+- **Worker**：对话把活交给 worker 时，结果稍后会发到同一个私信或话题里，除非你在此期间在 Paseo 应用里打过字。
+- **发送**：bot 对话有一个 `slack_send` 工具，可以把消息或文件发到当前会话、主人的私信，或 bot 被邀请进的频道。只能发送 bot 文件夹或系统临时文件夹里的文件；这能防止误传，但防不住一个能读取文件、再把内容贴出去的对话。
+
+## 定时任务
+
+插件不创建定时任务；请用 Paseo 自己的。bot 的定时任务运行会把最终回复发到你的私信。要发到别处，在定时任务提示词的最后加一行：
+
+- `Slack: C0123ABCD`（频道 ID；私有频道和文件都可以），或 `Slack: #公开频道名`（仅文本）
+- `Slack: dm`（默认）或 `Slack: none`
+
+把这一行放在最后，因为 Paseo 用提示词的第一行给每次运行命名。回复 `NO_REPLY` 的运行什么都不发。失败或停止的运行会给你发一条一行的 ⚠️ 私信；要发到 bot 没被邀请进的频道的回复，会带着提示改发到你的私信。创建 bot 定时任务时请用不会停下来等批准的模式（Claude Code 用 `--mode auto`，Codex 用 `auto` 或 `full-access`）：否则运行会在每个权限提示处停在 Paseo 里等。运行在等批准时，你会收到一条"⏸ Scheduled run … is waiting for approval in Paseo"私信。
+
+## 设置
+
+1. Settings › Plugins › Homebot channels › Slack 列出本机上的 homebot bot。同样的卡片（针对一个 bot）就是该 bot Explorer 里的"Slack"页（homebot 的 Bot 页有一个"Slack…"按钮可以打开它）。
+2. 用预填好的 manifest 链接创建应用（或复制 manifest），安装到你的 workspace，然后粘贴两个 token：Bot User OAuth Token（`xoxb-…`）和带 `connections:write` 的 App-Level Token（`xapp-…`）。
+3. "Verify & save"会检查两个 token 和应用的权限。缺少的权限会列出来，并给出要订阅的事件和能补上它们的 manifest 键。
+4. 在 Slack 里私信 bot，然后点"That's me"（同一个 workspace 的第二个 bot 会跳过这步）。
+5. 在 bot 要监听或发帖的每个频道里运行 `/invite @bot`。
+
+在别处创建的应用（比如 Orca 创建的）也可以粘贴它的 token 复用。给那个应用打开 Socket Mode 会把它的事件从 Orca 那边转走。
+
+应用申请 `chat:write`、`im:history`、`channels:history`、`groups:history`、`channels:read`、`groups:read`、`reactions:write`、`files:read` 和 `files:write`，并订阅 `message.im`、`message.channels` 和 `message.groups`。它没有斜杠命令，没有交互组件，也没有在未被邀请的频道发帖的权限。
+
+需要 Paseo 0.19.1 或更高版本，以及 homebot 插件。运行在托管 bot 的那台电脑上。
+
+## 数据与限制
+
+- token 只保存在本机的 Paseo 插件设置里，从不写进 bot 文件夹、日志或回复。连接到本机的 Paseo 应用会读写这些设置，所以 token 也会到达这些应用。在 Slack 里吊销 token 才是真正的总开关。
+- 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack 以及本机 Paseo daemon 通信。
+- 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；Slack 报告有另一个连接时，界面会警告。
+- 电脑关机超过约五分钟期间发来的消息会丢失。没有出现 👀 就意味着"请重发"。
+- 已知限制：不读取 Slack 消息链接；私信对话的上下文是它自己的：除了 bot 的记忆文件，它看不到你在主对话里聊过的内容。插件重启后 Slack 重新投递的消息不会被回答两次，但可能重新出现 👀。语音片段会保存为文件；模型听不到它们。
