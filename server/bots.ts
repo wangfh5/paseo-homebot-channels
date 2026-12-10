@@ -21,6 +21,7 @@ interface Marker {
   name?: unknown;
   emoji?: unknown;
   main?: { provider?: unknown; model?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+  channels?: { archiveAfterHours?: unknown };
 }
 
 /** `homebot.json`; empty when it cannot be read. */
@@ -131,17 +132,29 @@ export async function createSideChat(
   return agent.id;
 }
 
+/** Channel side-chat idle archive threshold from `homebot.json` in ms, or `null` when turned off. */
+export function channelArchiveMs(home: string, fallbackMs: number): number | null {
+  const raw = marker(home).channels?.archiveAfterHours;
+  if (raw === undefined) return fallbackMs;
+  if (raw === null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw > 0 ? raw * 3_600_000 : null;
+  return fallbackMs;
+}
+
 /**
- * Archives Slack side chats untouched for longer than `idleMs`, oldest first. Not running includes "closed": Paseo
- * closes an idle runtime after an hour and every agent at a daemon stop. History still finds them; a reply unarchives.
+ * Archives Slack side chats untouched for longer than their bot's `channels.archiveAfterHours` (falling back to
+ * `defaultIdleMs`, or `overrideMs` in tests), oldest first. Not running includes "closed": Paseo closes an idle
+ * runtime after an hour and every agent at a daemon stop. History still finds them; a reply unarchives.
  */
-export async function archiveIdle(paseo: PaseoApi, idleMs: number) {
+export async function archiveIdle(paseo: PaseoApi, defaultIdleMs: number, overrideMs?: number) {
   const { entries } = await paseo.agents.list({
     filter: { labels: { [SOURCE_LABEL]: "slack" }, statuses: ["idle", "closed", "error"] },
     sort: [{ key: "updated_at", direction: "asc" }],
   });
   for (const { agent } of entries) {
-    if (Date.now() - Date.parse(agent.updatedAt) < idleMs) continue;
+    const home = homebotOf(agent.metadata)?.home;
+    const limitMs = overrideMs ?? (home ? channelArchiveMs(home, defaultIdleMs) : defaultIdleMs);
+    if (limitMs === null || Date.now() - Date.parse(agent.updatedAt) < limitMs) continue;
     await paseo.agents.ref(agent.id).archive();
     console.log(`[channels] archived idle side chat ${agent.id}`);
   }

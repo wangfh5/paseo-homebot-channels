@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { isNotice } from "../server/bots.ts";
+import { channelArchiveMs, isNotice } from "../server/bots.ts";
 import { CUT_NOTE, appIdOf, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, neutralize, normalize, safeName, sideTitle, slackTarget, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
 test("frames escape the body and parse back only real headers", () => {
@@ -90,4 +93,24 @@ test("worker notices are recognised; agent messages are not", () => {
   assert.ok(isNotice(call("agent_closed", "paseo-agent-message:2")));
   assert.ok(!isNotice(call("agent_message", "paseo-agent-message:3")));
   assert.ok(!isNotice(call("Bash", "toolu_1")));
+});
+
+test("channelArchiveMs reads homebot.json channels.archiveAfterHours with fallback and off", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homebot-channels-"));
+  const fallback = 72 * 3_600_000;
+  try {
+    assert.equal(channelArchiveMs(dir, fallback), fallback);
+    writeFileSync(join(dir, "homebot.json"), JSON.stringify({ homebot: 1, name: "Bot", main: {} }));
+    assert.equal(channelArchiveMs(dir, fallback), fallback);
+    writeFileSync(join(dir, "homebot.json"), JSON.stringify({ homebot: 1, name: "Bot", main: {}, channels: { archiveAfterHours: 12 } }));
+    assert.equal(channelArchiveMs(dir, fallback), 12 * 3_600_000);
+    writeFileSync(join(dir, "homebot.json"), JSON.stringify({ homebot: 1, name: "Bot", main: {}, channels: { archiveAfterHours: null } }));
+    assert.equal(channelArchiveMs(dir, fallback), null);
+    writeFileSync(join(dir, "homebot.json"), JSON.stringify({ homebot: 1, name: "Bot", main: {}, channels: { archiveAfterHours: 0 } }));
+    assert.equal(channelArchiveMs(dir, fallback), null);
+    writeFileSync(join(dir, "homebot.json"), JSON.stringify({ homebot: 1, name: "Bot", main: {}, channels: { archiveAfterHours: "bad" } }));
+    assert.equal(channelArchiveMs(dir, fallback), fallback);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

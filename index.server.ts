@@ -27,12 +27,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(testMessageRpc, async ({ botId }, { paseo }) => (capture(paseo), testMessage(botId)));
   registerHooks(server);
 
-  // Slack side chats idle for 3 days are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
-  const idleMs = Number(process.env.HOMEBOT_CHANNELS_IDLE_MS) || 3 * 86_400_000;
+  // Slack side chats idle past their bot's channels.archiveAfterHours (default 3 days) are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
+  const overrideMs = Number(process.env.HOMEBOT_CHANNELS_IDLE_MS) || undefined;
+  const defaultIdleMs = 3 * 86_400_000;
   const sweep = setInterval(() => {
     const paseo = currentHandle();
-    if (paseo) archiveIdle(paseo, idleMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
-  }, Math.min(3_600_000, idleMs / 2));
+    if (paseo) archiveIdle(paseo, defaultIdleMs, overrideMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
+  }, Math.min(3_600_000, (overrideMs ?? defaultIdleMs) / 2));
 
   return () => {
     clearInterval(sweep);
