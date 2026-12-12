@@ -1,8 +1,8 @@
 # paseo-homebot-channels
 
-Slack for [homebot](https://github.com/wangfh5/paseo-homebot) bots on [Paseo](https://paseo.sh): DM a bot's own Slack app, or @mention it in a channel, and a chat in the bot's workspace answers. [OVERVIEW.md](OVERVIEW.md) describes what the plugin does; [docs/DESIGN.md](docs/DESIGN.md) is the design as built. This file covers install, setup and development.
+**Slack is an optional way into your [Homebot](https://github.com/wangfh5/paseo-homebot) workspace.** Send a DM or mention the bot in a thread. The plugin routes messages to native [Paseo](https://paseo.sh) side chats, so your main chat stays free. Paseo runs the agents and schedules. Homebot supplies the same instructions, skills and memory you use in the workspace.
 
-![Slack connection settings](assets/slack-connected.png)
+[Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
 ## Install
 
@@ -38,8 +38,13 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 - DM the bot: a separate "[Slack] DM" chat in the bot's workspace answers in the DM, so the main chat stays yours in Paseo. Reply in a thread under any DM message for a separate "[Slack] DM thread" chat that starts with that thread. Send `stop` or `停` to interrupt.
 - `!new` starts over and `!compact` shrinks a long chat, for the DM or the thread you type it in.
 - @mention it in a channel: it answers in a thread from a separate `[Slack] #channel - …` side chat. Keep replying in the thread without @. @mention it inside someone else's thread and it reads the thread first.
-- Side chats are archived after 3 quiet days; find them in Paseo's History by title. Replying in the thread later reopens the same chat.
+- Slack chats are archived after three idle days by default. Change the interval or turn it off in **Bot → Auto-archive channel chats**. Replying in an archived thread reopens its chat.
+- **Slack → While busy** controls follow-up messages per bot. **Steer** (default) sends them into the current turn, falling back to interruption if needed. **Queue** waits for the turn to finish. **Interrupt** cancels it and starts a new turn.
 - Send pictures or files; they are saved under the bot's `inbox/slack/`.
+
+<p align="center">
+  <a href="assets/slack-connected.png"><img src="assets/slack-connected.png" alt="Slack settings for Atlas with While busy set to Steer" width="480"></a>
+</p>
 
 ## Schedules
 
@@ -106,7 +111,7 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 ## Known limits
 
 - Reading Slack message links (`slack_read`) was cut from v1.
-- `/newmain` does not touch the DM chat; after 3 idle days or `!new` the DM chat is archived (History keeps it) and the next DM opens a fresh one.
+- `/newmain` does not touch the DM chat; after the configured idle period or `!new` the DM chat is archived (History keeps it) and the next DM opens a fresh one.
 - `!new` in a thread clears that thread's chat in place; its Paseo timeline still shows the earlier messages above the session switch.
 - The PNG export is web only (desktop and web app); the native apps hide the button.
 - Paseo accepts an identical retried message silently, so a Slack event redelivered after a plugin restart is not answered twice but gets 👀 again.
