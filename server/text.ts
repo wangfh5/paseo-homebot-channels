@@ -107,6 +107,11 @@ export function uuidv5(name: string) {
 
 export const isStopWord = (text: string) => /^[!！]?(stop|停)$/i.test(text.trim());
 
+/** Stop words always interrupt; everything else follows the bot's configured behavior (default: steer). */
+export function resolveActiveTurnBehavior(text: string, configured: "steer" | "queue" | "interrupt" = "steer"): "steer" | "queue" | "interrupt" {
+  return isStopWord(text) ? "interrupt" : configured;
+}
+
 export type SessionCommand = "new" | "compact";
 /** `!new` (or !clear, !reset) and `!compact`; "/" works too where Slack lets it through, e.g. after an @mention. */
 export function sessionCommand(text: string): SessionCommand | null {

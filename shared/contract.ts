@@ -1,12 +1,17 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
+export const activeTurnBehaviorSchema = z.enum(["steer", "queue", "interrupt"]);
+export type ActiveTurnBehavior = z.output<typeof activeTurnBehaviorSchema>;
+
 /**
  * One Slack app per bot, keyed by the homebot botId. Stored in this host's plugin settings, which the Paseo apps
  * connected to this host read and write, so the tokens reach those apps too; other hosts never see them.
  */
 export const botSlackSchema = z.object({
   enabled: z.boolean().default(true),
+  /** How a Slack message behaves while a turn is already running. Stop words always interrupt. */
+  activeTurnBehavior: activeTurnBehaviorSchema.default("steer"),
   botToken: z.string().regex(/^xoxb-/),
   appToken: z.string().regex(/^xapp-/),
   teamId: z.string(),

@@ -1,10 +1,10 @@
 import { type PluginSurfaceProps, type PluginWorkspacePanelProps, type SettingsState, useRpc, useSettings, useWorkspace } from "@getpaseo/plugin/client";
-import { ExternalLink, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSwitch, copyText } from "@getpaseo/plugin/client/ui";
+import { ExternalLink, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, copyText } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Platform, ScrollView, Text, View } from "react-native";
 import type { z } from "zod";
-import { type BotSlack, botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
+import { type ActiveTurnBehavior, type BotSlack, botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
 import { EVENTS, FIX_SNIPPET, createAppUrl, manifestFor } from "../shared/manifest";
 import { downloadPng } from "./web";
 
@@ -158,7 +158,7 @@ function Connect({ bot, store, run, colors }: StepProps) {
       setMissing(r.missingScopes);
       if (r.missingScopes.length) return;
       const { missingScopes: _, ...ids } = r;
-      await store({ enabled: true, botToken: botToken.trim(), appToken: appToken.trim(), ...ids });
+      await store({ enabled: true, activeTurnBehavior: "steer", botToken: botToken.trim(), appToken: appToken.trim(), ...ids });
     } finally {
       setBusy(false);
     }
@@ -259,11 +259,24 @@ function Claim({ bot, saved, state, store, run, colors }: StepProps) {
   );
 }
 
+const ACTIVE_TURN_OPTIONS: readonly { label: string; value: ActiveTurnBehavior }[] = [
+  { label: "Steer (default)", value: "steer" },
+  { label: "Queue", value: "queue" },
+  { label: "Interrupt", value: "interrupt" },
+];
+
 function Manage({ bot, saved, store, run, colors }: StepProps) {
   const test = useRpc(testMessageRpc);
   return (
     <>
       <SettingsSwitch label="Connected" value={saved.enabled} onValueChange={(enabled) => void store({ ...saved, enabled })} />
+      <SettingsSelect
+        label="While busy"
+        hint="How new Slack messages behave mid-turn (harnesses without steer interrupt instead). stop / 停 always interrupts."
+        value={saved.activeTurnBehavior ?? "steer"}
+        options={ACTIVE_TURN_OPTIONS}
+        onValueChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })}
+      />
       <SettingsAction label="DM the owner from the bot" actionLabel="Send test message" disabled={bot.status.state !== "on"} onPress={run(() => test({ botId: bot.botId }))} />
       <IconAction bot={bot} run={run} />
       <SettingsAction label="Delete the tokens from this host" actionLabel="Forget" onPress={run(() => store(undefined))} />

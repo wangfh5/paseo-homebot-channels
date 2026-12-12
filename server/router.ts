@@ -6,7 +6,7 @@ import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideCh
 import { type PaseoApi, currentHandle } from "./handle";
 import { type SlackMessage, channelName, download, finish, post, react, replies } from "./slack/api";
 import { SlackSocket } from "./slack/socket";
-import { type SessionCommand, isStopWord, lateness, normalize, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
+import { type SessionCommand, lateness, normalize, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
 
 // Which connectors run, the owner gate, and routing: top-level DMs go to their own [Slack] DM chat (never the main
 // chat), each thread (in the DM or a channel) to its own side chat.
@@ -240,8 +240,8 @@ async function deliver(run: Running, e: Message) {
     else
       await paseo.agents.ref(target!).send(frame, {
         messageId,
-        // `stop` ends the running turn natively; everything else waits its turn and is answered together.
-        activeTurnBehavior: isStopWord(text) ? "interrupt" : "queue",
+        // `stop` / `停` always interrupts; other messages follow the bot's configured behavior (default: steer).
+        activeTurnBehavior: resolveActiveTurnBehavior(text, run.cfg.activeTurnBehavior),
         ...(files.images.length ? { images: files.images } : {}),
       });
     // Before the turn ends, so the Bots row never flashes this chat's finish as unread.
