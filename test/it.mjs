@@ -135,7 +135,6 @@ const main = async () => (await paseo.workspaces.ref(bot.workspaceId).refresh())
 /** The chat bound to a thread under the DM message `rootTs` (archived ones included). */
 const dmThreadChats = async (rootTs) =>
   (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `slack:${TEAM}:${bot.botId}:${DM}:${rootTs}` }, includeArchived: true } })).entries.map((e) => e.agent);
-const sessionOf = async (id) => (await paseo.agents.ref(id).refresh()).agent.runtimeInfo?.sessionId;
 const dmChat = async () =>
   (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `slack:${TEAM}:${bot.botId}:${DM}:dm` } } })).entries[0]?.agent.id ?? null;
 
@@ -273,6 +272,8 @@ try {
     await marked(a, "white_check_mark");
     const afterStory = Date.now();
     for (const q of qs) await marked(q, "white_check_mark");
+    // Claude may answer the queued notes in a turn of its own, after their ✅.
+    await until("the merged reply", () => fake.posts(since).length >= 2, 30_000);
     await sleep(2000);
     const posts = fake.posts(since);
     assert(posts.length === 2, `expected story + one merged reply, got ${posts.length}: ${posts.map((p) => p.markdown_text.slice(0, 40)).join(" | ")}`);
@@ -374,14 +375,16 @@ try {
     assert((await userMessages(dmBefore)).at(-1) === "/compact", "no /compact in the DM chat");
 
     since = Date.now();
-    const sessionBefore = await sessionOf(sideA);
     const n = fake.msg(OWNER, "!new", { thread_ts: threadA });
     await marked(n, "white_check_mark", CHAN);
     assert(/^✨ Started over: this thread/.test(chanPosts(since, threadA)[0]?.markdown_text), JSON.stringify(chanPosts(since)));
-    assert((await sideChats(threadA)).length === 1 && (await sessionOf(sideA)) !== sessionBefore, "the thread chat was not cleared in place");
+    const live = async () => (await sideChats(threadA)).filter((a) => !a.archivedAt).map((a) => a.id);
+    const [sideNew, ...more] = await live();
+    assert(sideNew && sideNew !== sideA && !more.length, "the thread did not get one new chat in place of the old one");
     const t = fake.msg(OWNER, "Reply with exactly fresh and nothing else.", { thread_ts: threadA });
     await marked(t, "white_check_mark", CHAN);
-    assert(chanPosts(since, threadA).some((p) => /fresh/i.test(p.markdown_text)) && (await sideChats(threadA)).length === 1, "the thread did not go on in the same chat");
+    assert(chanPosts(since, threadA).some((p) => /fresh/i.test(p.markdown_text)) && (await live()).join() === sideNew, "the thread did not go on in its new chat");
+    sideA = sideNew; // I21 follows the thread's current chat.
 
     since = Date.now();
     const d = fake.dm(OWNER, "!new");
@@ -625,9 +628,9 @@ try {
     const ts = fake.msg(OWNER, "Reply with exactly side-three and nothing else.", { thread_ts: threadA });
     await marked(ts, "white_check_mark", CHAN);
     assert(chanPosts(since, threadA).some((p) => /side-three/i.test(p.markdown_text)), "no reply after unarchive");
-    assert(!(await ref.refresh()).agent.archivedAt && (await sideChats(threadA)).length === 1, "not the same, unarchived chat");
-    // side-one, side-two, /clear and fresh (I25), side-three.
-    assert((await userMessages(sideA)).length === 5, "the earlier conversation is not intact");
+    assert(!(await ref.refresh()).agent.archivedAt && (await sideChats(threadA)).length === 2, "not the same, unarchived chat");
+    // fresh (I25), side-three.
+    assert((await userMessages(sideA)).length === 2, "the earlier conversation is not intact");
   });
 
   await check("I24 two daemons on one app: no connector without the bot live there; with it, both warn about the split", async () => {

@@ -133,6 +133,7 @@ Bot agents (metadata `homebot`) of a running connector only; workers (`parentAge
 | Has Slack frames | Each distinct frame `thread`; reactions on every frame |
 | A scheduled run (role `scheduled`, or `side` with label `paseo.schedule-id`) | The `Slack:` target of the run's prompt, top-level |
 | Contains a worker notice (`tool_call` with `callId` `paseo-agent-message:…`, not `agent_message`) | The thread of the chat's latest user message if it is a Slack frame less than 24 h old; nothing if the owner typed in Paseo since |
+| Has no user message, right after a turn with several (Claude can answer steered messages in a new turn) | The thread of the last steered message, under the same rule |
 | Anything else | Nothing |
 
 | Outcome | Frames / worker result | Scheduled run |
@@ -191,7 +192,7 @@ Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.
 
 - Reading Slack message links (`slack_read`) was cut; the bot cannot fetch a pasted Slack link.
 - `/newmain` does not affect Slack: the DM chat is separate from the main chat.
-- `!new` in a thread keeps the same Paseo chat, whose timeline still shows the earlier messages above the session switch; Slack-side thread history is not re-sent afterwards.
+- `!new` in a thread opens a new Paseo chat; Slack-side thread history is not re-sent to it.
 - A Slack event redelivered after a plugin restart is not answered twice (Paseo's `messageId`) but gets 👀 again.
 - Messages sent while the host is off for more than about five minutes are lost; a missing 👀 means "send it again".
 - A main that was open before Slack was set up gets the rules note and `slack_send` at its next reopen.
