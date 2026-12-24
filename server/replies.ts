@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { sep } from "node:path";
 import { z } from "zod";
-import { type TurnEntry, homebotOf, isNotice, lastAssistantText, readTurn, setDelivered, userText, userTexts } from "./bots";
+import { type TurnEntry, homebotOf, isNotice, lastAssistantText, readTurn, setDelivered, steeredBefore, userText, userTexts } from "./bots";
 import type { PaseoApi } from "./handle";
 import { type Running, firstTime, log, notifyOnce, runFor } from "./router";
 import { SlackError, finish, post, upload } from "./slack/api";
@@ -35,6 +35,9 @@ const waiting = new Set<string>();
 /** A run's `Slack:` target, read from its prompt (the first user message), not from the turn that just ended. */
 const scheduledTarget = async (paseo: PaseoApi, agent: PluginHookAgent) => slackTarget((await userText(paseo, agent.id, "first")) ?? "");
 
+const steeredText = async (paseo: PaseoApi, agentId: string, turnId: string) =>
+  steeredBefore((await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 50, wholeTurns: true })).entries, turnId);
+
 export async function turnAfter(paseo: PaseoApi, agent: PluginHookAgent, turnId: string | null, outcome: PluginTurnOutcome) {
   waiting.delete(agent.id);
   const run = runFor(agent);
@@ -49,9 +52,11 @@ export async function turnAfter(paseo: PaseoApi, agent: PluginHookAgent, turnId:
   }
   let delivered = false;
   if (await isScheduled(paseo, agent)) delivered = await deliverScheduled(run, agent, items, outcome, await scheduledTarget(paseo, agent));
-  else if (items.some(isNotice)) {
-    // A worker's result follows the Slack conversation that asked, unless the owner has typed in Paseo since.
-    const last = framesIn([(await userText(paseo, agent.id, "last")) ?? ""]).at(-1);
+  else {
+    // A worker's result, or a late answer to steered messages, follows the Slack conversation that asked, unless the
+    // owner has typed in Paseo since.
+    const asked = items.some(isNotice) ? await userText(paseo, agent.id, "last") : turnId && !userTexts(items).length ? await steeredText(paseo, agent.id, turnId) : null;
+    const last = framesIn([asked ?? ""]).at(-1);
     const text = outcome.kind === "completed" ? lastAssistantText(items) : outcome.kind === "failed" ? `❌ Couldn't finish: ${failure(outcome)}` : null;
     if (last && Date.now() - Number(last.ts) * 1000 <= 86_400_000 && text) {
       if (!isSilent(text)) await postEach(run, [last.thread], text);

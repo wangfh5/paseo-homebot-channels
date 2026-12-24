@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { channelArchiveMs, isNotice } from "../server/bots.ts";
+import { channelArchiveMs, isNotice, steeredBefore } from "../server/bots.ts";
 import { CUT_NOTE, appIdOf, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, neutralize, normalize, resolveActiveTurnBehavior, safeName, sideTitle, slackTarget, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
 test("frames escape the body and parse back only real headers", () => {
@@ -118,4 +118,13 @@ test("channelArchiveMs reads homebot.json channels.archiveAfterHours with fallba
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a turn right after a steered one answers its last message", () => {
+  const e = (turnId: string, type: string, text: string) => ({ turnId, item: { type, text } }) as never;
+  const steered = [e("t1", "user_message", "story"), e("t1", "user_message", "more"), e("t1", "assistant_message", "Once"), e("t2", "assistant_message", "ok")];
+  assert.equal(steeredBefore(steered, "t2"), "more");
+  assert.equal(steeredBefore([...steered, e("t3", "assistant_message", "task done")], "t3"), null);
+  assert.equal(steeredBefore(steered.slice(1), "t2"), null);
+  assert.equal(steeredBefore(steered, "t1"), null);
 });

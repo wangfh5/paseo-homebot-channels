@@ -198,6 +198,18 @@ export async function userText(paseo: PaseoApi, agentId: string, which: "first" 
   }
 }
 
+/**
+ * The last message steered into the turn right before `turnId`, or null. Claude can answer messages sent into a running
+ * turn in a new turn of its own, which holds no user message. A turn after a single-message turn is something else, such
+ * as a background task waking the chat.
+ */
+export function steeredBefore(entries: TurnEntry[], turnId: string) {
+  const at = entries.findIndex((e) => e.turnId === turnId);
+  const before = at > 0 ? entries[at - 1]!.turnId : null;
+  const texts = before ? userTexts(entries.filter((e) => e.turnId === before)) : [];
+  return texts.length > 1 ? texts.at(-1)! : null;
+}
+
 export function lastAssistantText(items: TurnEntry[]) {
   const last = items.findLast((e) => e.item.type === "assistant_message")?.item;
   return last?.type === "assistant_message" ? last.text : null;
