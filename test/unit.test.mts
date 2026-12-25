@@ -187,6 +187,10 @@ test("Feishu files: pictures, files, audio and video, alone or in rich text, wit
   assert.deepEqual(found("media", { file_key: "f", image_key: "cover", file_name: "a.mov" }), [["f", "file", "a.mov"]]);
   const content_v2 = [[{ tag: "text", text: "one " }, { tag: "img", image_key: "img_1" }], [{ tag: "md", text: "two ![x](img_2) ![web](https://x.io/a.png)" }, { tag: "media", file_key: "f", image_key: "cover" }]];
   assert.deepEqual(found("post", { content: [[{ tag: "img", image_key: "flat" }]], content_v2 }), [["img_1", "image", "image-1"], ["img_2", "image", "image-2"], ["f", "file", "video-3.mp4"]]);
+  const files = [{ file_key: "f1", file_name: "CV.pdf", is_folder: false }, { file_key: "f2", file_name: "dir", is_folder: true }];
+  const withFiles = { title: "", content: [[{ tag: "text", text: "see" }]], files };
+  assert.deepEqual(found("post", withFiles), [["f1", "file", "CV.pdf"]]);
+  assert.equal(messageText("post", JSON.stringify(withFiles)), "see\n[file: CV.pdf]\n[folder: dir]");
   assert.deepEqual([...found("sticker", { file_key: "f" }), ...found("folder", { file_key: "f" }), ...found("text", { text: "x" })], []);
   const [file] = parseEvent(feishuEvent({ message_type: "image", content: '{"image_key":"img_1"}' }))!.files;
   assert.equal(String((await file!.download!(9)).bytes), "om_1 img_1 9");

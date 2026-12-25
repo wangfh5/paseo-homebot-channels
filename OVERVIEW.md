@@ -28,7 +28,7 @@ You can talk to a bot in its Feishu DM and @mention it in groups, and send files
 - A quote reply stays in the DM's chat and brings the quoted message along; only a reply in a thread opens a chat of its own.
 - **Groups**: when the owner @mentions the bot, it answers in a thread under that message, from a chat titled "[Feishu] #group name - …". Each further message needs an @mention too, also inside the thread, because Feishu passes on nothing else. Of what others wrote, the bot gets at most the message you reply to or the first message of a thread; reading more takes a sensitive permission that the plugin does not ask for.
 - Answers are Markdown cards. The bot's marks are a typing face, a green check, a red cross and a grey crossed-out bell, for working, answered, failed and stopped.
-- Pictures and files you send work as on Slack, saved under `inbox/feishu/`; so do voice messages and videos, as files. The bot sends pictures (up to 10 MB), other files (up to 25 MB) and extra messages with a `feishu_send` tool. In a group, put the picture in the message that @mentions the bot; send files in the DM, since a file message cannot carry an @mention.
+- Pictures and files you send work as on Slack, saved under `inbox/feishu/`; so do voice messages and videos, as files. The bot sends pictures (up to 10 MB), other files (up to 25 MB) and extra messages with a `feishu_send` tool. In a group, put the picture or file in the message that @mentions the bot.
 - A bot can be on Slack and Feishu at once, with separate chats. Answers go back to the platform you asked on.
 
 ## Scheduled runs

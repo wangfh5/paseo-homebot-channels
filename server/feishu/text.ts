@@ -39,6 +39,9 @@ function postElement(e: { tag: string; text?: string; href?: string; user_id?: s
   }
 }
 
+/** What is attached below a rich-text message: Feishu lists it beside the text, in `files`. */
+const attached = (body: { files?: { file_key: string; file_name: string; is_folder?: boolean }[] }) => (body.files ?? []).map((f) => ({ ...f, tag: f.is_folder ? "folder" : "file" }));
+
 /** Every `content` in a card's JSON, in order: for the bot's own cards, their Markdown. */
 function cardTexts(node: unknown): string[] {
   if (!node || typeof node !== "object") return [];
@@ -63,7 +66,7 @@ export function messageText(type: string, content: string, mentions: Mention[] =
   if (type === "post") {
     // `content_v2` keeps lists and quotes that `content` flattens.
     const lines: Parameters<typeof postElement>[0][][] = body.content_v2 ?? body.content ?? [];
-    return named([body.title, ...lines.map((line) => line.map((e) => postElement(e, at)).join(""))].filter(Boolean).join("\n")).trim();
+    return named([body.title, ...lines.map((line) => line.map((e) => postElement(e, at)).join("")), ...attached(body).map((f) => `[${f.tag}: ${f.file_name}]`)].filter(Boolean).join("\n")).trim();
   }
   if (type === "interactive") return cardTexts(body).join("\n").trim() || placeholder(type);
   return body.file_name ? `[${type}: ${body.file_name}]` : placeholder(type);
@@ -81,7 +84,7 @@ export interface Resource {
 export function resources(type: string, content: string): Resource[] {
   if (!["image", "file", "audio", "media", "post"].includes(type)) return [];
   const body = JSON.parse(content);
-  const elements = type === "post" ? (body.content_v2 ?? body.content ?? []).flat() : [{ ...body, tag: type }];
+  const elements = type === "post" ? [...(body.content_v2 ?? body.content ?? []).flat(), ...attached(body).filter((f) => f.tag === "file")] : [{ ...body, tag: type }];
   const found: Resource[] = [];
   const picture = (key: string) => found.push({ key, type: "image", name: `image-${found.length + 1}` });
   for (const e of elements) {

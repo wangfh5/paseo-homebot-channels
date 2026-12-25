@@ -390,16 +390,18 @@ try {
     assert(!slack.posts(since).length, "something went to Slack");
   });
 
-  await check("F15 group files: a picture beside the @mention is saved, seen and answered in the thread; feishu_send posts there, also in a group without threads", async () => {
+  await check("F15 group files: a picture and an attachment beside the @mention are saved, the picture is seen and answered in the thread; feishu_send posts there, also in a group without threads", async () => {
     const since = Date.now();
     const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
+    const notes = feishu.addFile("file", Buffer.from("attached"));
     const content = [[{ tag: "at", user_id: "@_user_1", user_name: "IT Bot" }, { tag: "text", text: " What single color fills the attached picture? Reply with just the color name." }], [{ tag: "img", image_key: red }]];
-    const m = feishu.at("", { msg_type: "post", content: JSON.stringify({ title: "", content, content_v2: content }) });
+    const m = feishu.at("", { msg_type: "post", content: JSON.stringify({ title: "", content, content_v2: content, files: [{ file_key: notes, file_name: "a.txt", is_folder: false }] }) });
     await marked(m, "CheckMark");
     const [chat] = await chats(m.message_id, false, GROUP);
     const [frame] = await userMessages(chat.id);
     const path = `${await home()}/inbox/feishu/${Number(m.create_time) / 1000}-image-1.png`;
-    assert(frame.includes('place="channel"') && frame.includes(`\n[image]\n[file: ${path}, image/png, `) && readFileSync(path).equals(feishu.files.get(red).bytes), frame);
+    assert(frame.includes('place="channel"') && frame.includes(`\n[image]\n[file: a.txt]\n[file: ${path}, image/png, `) && readFileSync(path).equals(feishu.files.get(red).bytes), frame);
+    assert(readFileSync(path.replace("image-1.png", "a.txt"), "utf8") === "attached", "the attachment was not saved");
     const [answer, extra] = feishu.posts(since);
     assert(!extra && answer?.chat === GROUP && answer.thread === m.message_id && /red/i.test(answer.text), JSON.stringify([answer, extra]));
 
