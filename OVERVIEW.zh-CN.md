@@ -48,7 +48,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 
 ## 设置
 
-飞书：打开 Settings › Plugins › Homebot channels › Feishu，在 bot 的卡片上点 Get QR code，用飞书扫码并确认新应用，bot 随后会给你发一条消息。要在群里用，把它加进群即可。
+飞书：在 homebot 的 Bot 页点 Feishu › Open，或打开 Settings › Plugins › Homebot channels › Feishu，在 bot 的卡片上点 Get QR code，用飞书扫码并确认新应用，bot 随后会给你发一条消息。要在群里用，把它加进群即可。
 
 Slack：
 

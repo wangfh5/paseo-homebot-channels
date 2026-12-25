@@ -52,7 +52,7 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 
 You can talk to the bot in its Feishu DM and @mention it in groups, and send files and pictures both ways. [Scheduled runs](#schedules) can post their results there. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
 
-1. Open **Settings › Plugins › Homebot channels › Feishu** and press **Get QR code** on the bot's card.
+1. In the bot's workspace, press the bot's icon in the header, then **Open** next to **Feishu** in the panel, and press **Get QR code**. **Settings › Plugins › Homebot channels › Feishu** shows the same card for every bot on this computer.
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
 3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner; messages from anyone else are dropped.
 
