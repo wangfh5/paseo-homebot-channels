@@ -30,7 +30,7 @@ Put the line last, because Paseo names each run after the prompt's first line. A
 
 ## Setup
 
-1. Settings › Plugins › Homebot channels › Slack lists the homebot bots on this host. The same card, for one bot, is the "Slack" tab of that bot's Explorer (homebot's Bot tab has a "Slack…" button that opens it).
+1. Settings › Plugins › Homebot channels › Slack lists the homebot bots on this host. The same card, for one bot, is the "Slack" tab of that bot's Explorer (homebot's Bot tab opens it with Slack › Open).
 2. Create the app from the prefilled manifest link (or copy the manifest), install it to your workspace, and paste two tokens: the Bot User OAuth Token (`xoxb-…`) and an App-Level Token (`xapp-…`) with `connections:write`.
 3. Verify & save checks both tokens and the app's permissions. Missing permissions are named, with the events to subscribe to and the manifest keys that add them.
 4. DM the bot in Slack, then tap "That's me" (skipped for a second bot in the same workspace).
@@ -40,7 +40,7 @@ An app created elsewhere, for example by Orca, can be reused by pasting its toke
 
 The app asks for `chat:write`, `im:history`, `channels:history`, `groups:history`, `channels:read`, `groups:read`, `reactions:write`, `files:read` and `files:write`, and subscribes to `message.im`, `message.channels` and `message.groups`. It has no slash commands, no interactivity and no permission to post in channels it was not invited to.
 
-Requires Paseo 0.19.1 or later and the homebot plugin. Runs on the computer that hosts the bot.
+Requires Paseo 0.20.0 or later and the homebot plugin. Runs on the computer that hosts the bot.
 
 ## Data and limits
 

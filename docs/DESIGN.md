@@ -1,6 +1,6 @@
 # homebot-channels: design as built (v1)
 
-This describes what the code does. Paseo 0.19.1. homebot needs no code change.
+This describes what the code does. Paseo 0.20.0. homebot needs no code change.
 
 ## 1. Summary
 
