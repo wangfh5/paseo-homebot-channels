@@ -1,6 +1,6 @@
 # Homebot 消息渠道
 
-Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 bot 的记忆、权限和定时任务。私信和每个话题各有独立对话，主对话留给你在 Paseo 里使用。定时任务也可以把结果发到 Slack。本页主要讲 Slack；[飞书](#飞书)一节说明哪些相同、哪些还没有。
+Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 bot 的记忆、权限和定时任务。私信和每个话题各有独立对话，主对话留给你在 Paseo 里使用。定时任务也可以把结果发到任意一边。下一节讲 Slack；[飞书](#飞书)一节说明有哪些不同。
 
 ## 工作方式
 
@@ -21,24 +21,36 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 
 ## 飞书
 
-目前可以在飞书私信里和 bot 对话。群聊、收发文件和图片、定时任务结果在飞书里都还不支持。
+可以在飞书私信里和 bot 对话，也可以在群里 @ 它，双方都能收发文件和图片。除以下几点外，都和 Slack 上一样。
 
 - 每个 bot 有自己的飞书应用，扫一次二维码就创建好；扫码的人就是主人。通过长连接收消息，电脑不需要公网地址。
 - 私信、私信里的话题、`stop`、`!new`、`!compact`、While busy、"⏸ Waiting for approval"、worker 结果和闲置归档都和 Slack 一样，对话标题是"[Feishu] DM - …"和"[Feishu] DM thread - …"。
 - 普通回复（引用）留在私信对话里，并带上被引用的消息；只有在话题里回复才会开一个独立对话。
+- **群聊**：主人 @ bot 时，它在那条消息下面开话题回答，对话标题是"[Feishu] #群名 - …"。之后每条消息都要再 @ 它，在话题里也一样，因为飞书只转来 @ 它的消息。别人写的内容，bot 最多能看到你回复的那条消息，或话题的第一条消息；读取更多需要一项敏感权限，插件不申请。
 - 回答以 Markdown 卡片发回。bot 在你消息上的表情：打字（处理中）、绿勾（已回答）、红叉（失败）、灰色划掉的铃铛（已停止）。
+- 你发的图片和文件与 Slack 上一样处理，保存在 `inbox/feishu/`；语音和视频也作为文件保存。bot 用 `feishu_send` 工具发图片（最大 10 MB）、其他文件（最大 25 MB）和额外的消息。在群里，请把图片放进 @ bot 的那条消息；文件消息里没法 @，请在私信里发。
 - 一个 bot 可以同时接 Slack 和飞书，对话互相独立；在哪边问，就在哪边答。
 
 ## 定时任务
 
-插件不创建定时任务；请用 Paseo 自己的。bot 的定时任务运行会把最终回复发到你的私信。要发到别处，在定时任务提示词的最后加一行：
+插件不创建定时任务；请用 Paseo 自己的，或者让 bot 帮你建。bot 的定时任务运行会按提示词的最后一行，把最终回复发到指定的地方：
 
+- `Slack: dm` 或 `Feishu: dm`：你和 bot 在那边的私信
 - `Slack: C0123ABCD`（频道 ID；私有频道和文件都可以），或 `Slack: #公开频道名`（仅文本）
-- `Slack: dm`（默认）或 `Slack: none`
+- `Feishu: oc_…`：bot 所在的飞书群；群 ID 可以在那个群里问 bot
+- `Slack: none` 或 `Feishu: none`：不发
 
-把这一行放在最后，因为 Paseo 用提示词的第一行给每次运行命名。回复 `NO_REPLY` 的运行什么都不发。失败或停止的运行会给你发一条一行的 ⚠️ 私信；要发到 bot 没被邀请进的频道的回复，会带着提示改发到你的私信。创建 bot 定时任务时请用不会停下来等批准的模式（Claude Code 用 `--mode auto`，Codex 用 `auto` 或 `full-access`）：否则运行会在每个权限提示处停在 Paseo 里等。运行在等批准时，你会收到一条"⏸ Scheduled run … is waiting for approval in Paseo"私信。
+两个平台各写一行，就两边都发。没有这一行时发到你的私信；两个平台都接入时发到 Slack 私信，并提醒你补上这一行。把它放在最后，因为 Paseo 用提示词的第一行给每次运行命名。
+
+回复 `NO_REPLY` 的运行什么都不发。失败或停止的运行会在这一行指定的平台上给你的私信发一条一行的 ⚠️；在等批准的运行会发"⏸ Scheduled run … is waiting for approval in Paseo"。要发到 bot 不在的频道或群的结果，会带着提示改发到你的私信。如果那个平台关掉了或连不上，结果会发到你在另一个平台的私信，并说明原因。
+
+创建 bot 定时任务时请用不会停下来等批准的模式（Claude Code 用 `--mode auto`，Codex 用 `auto` 或 `full-access`）：否则运行会在每个权限提示处停在 Paseo 里等。
 
 ## 设置
+
+飞书：打开 Settings › Plugins › Homebot channels › Feishu，在 bot 的卡片上点 Get QR code，用飞书扫码并确认新应用，bot 随后会给你发一条消息。要在群里用，把它加进群即可。
+
+Slack：
 
 1. Settings › Plugins › Homebot channels › Slack 列出本机上的 homebot bot。同样的卡片（针对一个 bot）就是该 bot Explorer 里的"Slack"页（homebot 的 Bot 页可以用 Slack › Open 打开它）。
 2. 用预填好的 manifest 链接创建应用（或复制 manifest），安装到你的 workspace，然后粘贴两个 token：Bot User OAuth Token（`xoxb-…`）和带 `connections:write` 的 App-Level Token（`xapp-…`）。
@@ -46,16 +58,16 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 4. 在 Slack 里私信 bot，然后点"That's me"（同一个 workspace 的第二个 bot 会跳过这步）。
 5. 在 bot 要监听或发帖的每个频道里运行 `/invite @bot`。
 
-在别处创建的应用（比如 Orca 创建的）也可以粘贴它的 token 复用。给那个应用打开 Socket Mode 会把它的事件从 Orca 那边转走。
+在别处创建的 Slack 应用（比如 Orca 创建的）也可以粘贴它的 token 复用。给那个应用打开 Socket Mode 会把它的事件从 Orca 那边转走。
 
-应用申请 `chat:write`、`im:history`、`channels:history`、`groups:history`、`channels:read`、`groups:read`、`reactions:write`、`files:read` 和 `files:write`，并订阅 `message.im`、`message.channels` 和 `message.groups`。它没有斜杠命令，没有交互组件，也没有在未被邀请的频道发帖的权限。
+Slack 应用申请 `chat:write`、`im:history`、`channels:history`、`groups:history`、`channels:read`、`groups:read`、`reactions:write`、`files:read` 和 `files:write`，并订阅 `message.im`、`message.channels` 和 `message.groups`。它没有斜杠命令，没有交互组件，也没有在未被邀请的频道发帖的权限。
 
 需要 Paseo 0.20.0 或更高版本，以及 homebot 插件。运行在托管 bot 的那台电脑上。
 
 ## 数据与限制
 
-- token 只保存在本机的 Paseo 插件设置里，从不写进 bot 文件夹、日志或回复。连接到本机的 Paseo 应用会读写这些设置，所以 token 也会到达这些应用。在 Slack 里吊销 token 才是真正的总开关。
-- 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack、飞书以及本机 Paseo daemon 通信。
-- 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；Slack 报告有另一个连接时，界面会警告。
-- 电脑关机超过约五分钟期间发来的消息会丢失。没有出现 👀 就意味着"请重发"。
+- Slack 的 token 和飞书的应用密钥只保存在本机的 Paseo 插件设置里，从不写进 bot 文件夹、日志或回复。连接到本机的 Paseo 应用会读写 Slack 的设置，所以 token 也会到达这些应用；飞书卡片则收不到密钥。在 Slack 里吊销 token，或在飞书开发者后台删除应用，才是真正的总开关。
+- 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 或飞书和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack、飞书以及本机 Paseo daemon 通信。
+- 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；Slack 报告有另一个连接时，Slack 界面会警告；飞书没有这种提示。
+- 在 Slack 上，电脑关机超过约五分钟期间发来的消息会丢失。没有出现 👀 就意味着"请重发"。
 - 已知限制：不读取 Slack 消息链接；私信对话的上下文是它自己的：除了 bot 的记忆文件，它看不到你在主对话里聊过的内容。插件重启后 Slack 重新投递的消息不会被回答两次，但可能重新出现 👀。语音片段会保存为文件；模型听不到它们。

@@ -1,5 +1,5 @@
 import type { BotSlack } from "../../shared/contract";
-import type { FullPlatform, IncomingMessage, Mark } from "../platform";
+import type { IncomingMessage, Mark, Platform } from "../platform";
 import { SlackError, channelName, download, finish, post, react, replies, upload } from "./api";
 import { SlackSocket } from "./socket";
 import { SLACK, normalize } from "./text";
@@ -9,7 +9,7 @@ type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type"
 };
 
 /** One bot's Slack app: its Socket Mode connection and the Web API calls the shared code needs. */
-export class SlackPlatform implements FullPlatform {
+export class SlackPlatform implements Platform {
   readonly source = SLACK.source;
   readonly name = SLACK.name;
   private readonly socket: SlackSocket;
@@ -67,7 +67,7 @@ export class SlackPlatform implements FullPlatform {
         name,
         mimetype,
         size,
-        download: url ? (max) => download(botToken, url, max) : undefined,
+        download: url ? async (max) => ({ bytes: await download(botToken, url, max) }) : undefined,
       })),
     };
   }
@@ -76,6 +76,7 @@ export class SlackPlatform implements FullPlatform {
     return post(this.cfg.botToken, channel, markdown, threadTs);
   }
 
+  /** For "That's me": posts to a user directly and returns the DM's channel. */
   async openDm(userId: string, markdown: string) {
     const channel = await this.post(userId, markdown);
     if (!channel.startsWith("D")) throw new Error(`Slack opened ${channel}, not a DM`);
@@ -101,7 +102,8 @@ export class SlackPlatform implements FullPlatform {
     return channelName(this.cfg.botToken, channel);
   }
 
-  upload(channel: string, path: string, threadTs?: string, comment?: string) {
+  async upload(channel: string, path: string, threadTs?: string, comment?: string) {
+    if (channel.startsWith("#")) throw new Error("Use the channel ID (C…) to post files.");
     return upload(this.cfg.botToken, channel, path, threadTs, comment);
   }
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { channelArchiveMs, isNotice, steeredBefore } from "../server/bots.ts";
 import { call, plainError, setupError } from "../server/feishu/api.ts";
-import { FEISHU, type MessageEvent, cardMarkdown, feishuTarget, messageText, neutralize as neutralizeFeishu, parseEvent } from "../server/feishu/text.ts";
+import { FEISHU, type MessageEvent, cardMarkdown, feishuTarget, isPicture, messageText, neutralize as neutralizeFeishu, parseEvent as parseFeishu, pictureType, resources } from "../server/feishu/text.ts";
 import { SLACK, appIdOf, neutralize, normalize, slackTarget } from "../server/slack/text.ts";
 import { CUT_NOTE, byPlatform, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, resolveActiveTurnBehavior, safeName, sideTitle, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
@@ -150,12 +150,15 @@ test("Feishu failures become one line without the request, which carries the app
   const failed = Object.assign(new Error("Request failed with status code 400"), { config: { data: '{"app_secret":"s3cret"}' }, response: { data: { code: 230002, msg: "Bot is not in the chat" } } });
   assert.equal(plainError(failed), "Bot is not in the chat (230002)");
   assert.equal(plainError(Object.assign(new Error("connect ETIMEDOUT"), { config: failed.config })), "connect ETIMEDOUT");
+  assert.equal(plainError({ message: "400", response: { data: Buffer.from('{"code":234003,"msg":"File not in msg."}') } }), "File not in msg. (234003)");
+  assert.equal(plainError({ message: "502", response: { data: Buffer.from("<html>") } }), "502");
   assert.equal(plainError(undefined), "unknown error");
   assert.match(setupError({ code: "expired_token", description: "Polling timed out" }), /QR code expired/);
   assert.match(setupError({ code: "access_denied", description: "x" }), /not approved/);
   assert.equal(setupError({ code: "server_error", description: "try later" }), "try later");
 });
 
+const parseEvent = (event: MessageEvent, self?: string) => parseFeishu(event, async (id, { key }, max) => ({ bytes: Buffer.from(`${id} ${key} ${max}`) }), self);
 const feishuEvent = (message: Partial<MessageEvent["message"]>, sender: Partial<MessageEvent["sender"]> = {}): MessageEvent => ({
   sender: { sender_type: "user", sender_id: { open_id: "ou_me" }, ...sender },
   message: { message_id: "om_1", create_time: "1700000000123", chat_id: "oc_1", chat_type: "p2p", message_type: "text", content: '{"text":"hi"}', ...message },
@@ -171,8 +174,51 @@ test("Feishu events: only people's direct messages; a thread is told by thread_i
   assert.equal(parseEvent(feishuEvent({ chat_type: "group" })), null);
   assert.equal(parseEvent(feishuEvent({}, { sender_type: "bot" })), null);
   const unsupported = (message_type: string, content: object) => parseEvent(feishuEvent({ message_type, content: JSON.stringify(content) }))!.unsupported;
-  assert.ok(unsupported("image", { image_key: "img_1" }) && unsupported("file", { file_name: "a.pdf" }) && unsupported("post", { content: [[{ tag: "img", image_key: "img_1" }]] }));
+  assert.ok(!unsupported("image", { image_key: "img_1" }) && !unsupported("file", { file_key: "f", file_name: "a.pdf" }) && !unsupported("post", { content: [[{ tag: "img", image_key: "img_1" }]] }));
+  assert.ok(unsupported("sticker", { file_key: "f" }) && unsupported("folder", { file_key: "f", file_name: "dir" }) && unsupported("merge_forward", {}) && unsupported("post", { content: [[]] }));
   assert.ok(!unsupported("post", { content: [[{ tag: "text", text: "see" }, { tag: "img", image_key: "img_1" }]] }));
+});
+
+test("Feishu files: pictures, files, audio and video, alone or in rich text, with the message they download from", async () => {
+  const found = (type: string, content: object) => resources(type, JSON.stringify(content)).map((r) => [r.key, r.type, r.name]);
+  assert.deepEqual(found("image", { image_key: "img_1" }), [["img_1", "image", "image-1"]]);
+  assert.deepEqual(found("file", { file_key: "f", file_name: "a.pdf" }), [["f", "file", "a.pdf"]]);
+  assert.deepEqual(found("audio", { file_key: "f", duration: 2000 }), [["f", "file", "audio.opus"]]);
+  assert.deepEqual(found("media", { file_key: "f", image_key: "cover", file_name: "a.mov" }), [["f", "file", "a.mov"]]);
+  const content_v2 = [[{ tag: "text", text: "one " }, { tag: "img", image_key: "img_1" }], [{ tag: "md", text: "two ![x](img_2) ![web](https://x.io/a.png)" }, { tag: "media", file_key: "f", image_key: "cover" }]];
+  assert.deepEqual(found("post", { content: [[{ tag: "img", image_key: "flat" }]], content_v2 }), [["img_1", "image", "image-1"], ["img_2", "image", "image-2"], ["f", "file", "video-3.mp4"]]);
+  assert.deepEqual([...found("sticker", { file_key: "f" }), ...found("folder", { file_key: "f" }), ...found("text", { text: "x" })], []);
+  const [file] = parseEvent(feishuEvent({ message_type: "image", content: '{"image_key":"img_1"}' }))!.files;
+  assert.equal(String((await file!.download!(9)).bytes), "om_1 img_1 9");
+});
+
+test("pictures are told by their bytes coming in, by their name going out", () => {
+  const start = (s: string) => pictureType(Buffer.from(s, "latin1"));
+  assert.deepEqual(["\x89PNG\r\n", "\xff\xd8\xff\xe0", "GIF89a", "RIFF\n\0\x01\x02WEBPVP8 ", "RIFF1234WAVE", "%PDF-1.7", ""].map(start), ["image/png", "image/jpeg", "image/gif", "image/webp", undefined, undefined, undefined]);
+  assert.deepEqual(["/a/b.PNG", "b.jpeg", "b.heic", "b.svg", "png", "b.png.zip"].map(isPicture), [true, true, true, false, false, false]);
+});
+
+test("Feishu groups: only messages that mention the bot, without that mention", () => {
+  const bot = { key: "@_user_1", name: "Bot", id: { open_id: "ou_bot" } };
+  const ann = { key: "@_user_2", name: "Bot2", id: { open_id: "ou_ann" } };
+  const group = (content: object, mentions?: object[], more: object = {}) =>
+    parseEvent(feishuEvent({ chat_type: "group", content: JSON.stringify(content), mentions, ...more } as never), "ou_bot");
+  const top = group({ text: "@_user_1 ask @_user_2" }, [bot, ann])!;
+  assert.deepEqual([top.dm, top.mentioned, top.text, top.threadId, top.unsupported], [false, true, "ask @Bot2", undefined, false]);
+  assert.equal(group({ text: "hi" }), null);
+  assert.equal(group({ text: "@_user_2 hi" }, [ann]), null);
+  assert.equal(group({ text: "@_all hi" }, [{ key: "@_all", name: "all", id: { open_id: "" } }]), null);
+  assert.equal(parseEvent(feishuEvent({ chat_type: "group", mentions: [bot] })), null);
+  assert.equal(group({ text: "@_user_1 more" }, [bot], { thread_id: "omt_1", root_id: "om_0", parent_id: "om_0" })!.threadId, "om_0");
+  // The first message of a topic group's thread has a thread, but no root.
+  assert.equal(group({ text: "@_user_1 new" }, [bot], { thread_id: "omt_1" })!.threadId, "om_1");
+  const alone = group({ text: "@_user_1" }, [bot], { root_id: "om_0", parent_id: "om_0" })!;
+  assert.deepEqual([alone.text, alone.quoteId, alone.unsupported], ["", "om_0", false]);
+  const post = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "text", text: " see" }], [{ tag: "md", text: '- <at user_id="ou_bot">Bot</at> <at user_id="ou_ann"></at>' }]] };
+  assert.equal(group(post, [bot, ann], { message_type: "post" })!.text, "see\n-  @Bot2");
+  const picture = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "img", image_key: "k" }]] };
+  const pictured = group(picture, [bot], { message_type: "post" })!;
+  assert.deepEqual([pictured.text, pictured.unsupported, pictured.files.length], ["[image]", false, 1]);
 });
 
 test("Feishu message text: mentions, rich text, placeholders, cards", () => {

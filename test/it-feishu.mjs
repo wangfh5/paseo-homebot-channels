@@ -1,4 +1,5 @@
-// Integration test for Feishu DMs and scheduled runs, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
+// Integration test for Feishu DMs, groups and scheduled runs, with one bot on Feishu and Slack at once: an isolated Paseo
+// daemon (homes under
 // <tmp>/hbc-itf-*) with homebot and this plugin, driven through the two fakes. Never touches ~/.paseo, feishu.cn or
 // slack.com. Usage: node test/it-feishu.mjs
 import { execFileSync } from "node:child_process";
@@ -6,8 +7,9 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_ID, APP_SECRET, CHAT, GROUP, NOT_IN, OWNER, startFakeFeishu } from "./fake-feishu.mjs";
+import { APP_ID, APP_SECRET, CHAT, GROUP, NOT_IN, OWNER, PLAIN_GROUP, startFakeFeishu } from "./fake-feishu.mjs";
 import * as slackIds from "./fake-slack.mjs";
+import { png } from "./png.mjs";
 
 const PLUGIN = resolve(import.meta.dirname, "..");
 const HOMEBOT = resolve(process.env.HOMEBOT_DIR || resolve(PLUGIN, "../paseo-homebot"));
@@ -74,9 +76,9 @@ async function saveBot(platform, cfg, state = "on") {
   assert(res.status === "saved", `settings not saved: ${JSON.stringify(res)}`);
   await until(`${platform} ${state}`, async () => (await rpc("homebot-channels", `${platform}.bots`))[0]?.status.state === state, 20_000);
 }
-/** The chats bound to a conversation of the DM, newest first; live ones only unless `archived`. */
-const chats = async (end, archived = false) =>
-  (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `feishu:${APP_ID}:${bot.botId}:${CHAT}:${end}` }, includeArchived: archived } })).entries.map((e) => e.agent);
+/** The chats bound to a conversation of the DM, or of a group, newest first; live ones only unless `archived`. */
+const chats = async (end, archived = false, channel = CHAT) =>
+  (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `feishu:${APP_ID}:${bot.botId}:${channel}:${end}` }, includeArchived: archived } })).entries.map((e) => e.agent);
 const userMessages = async (agentId) =>
   (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200 })).entries.filter((e) => e.item.type === "user_message").map((e) => e.item.text);
 const delivered = async (agentId) => (await paseo.agents.ref(agentId).refresh()).agent.metadata?.homebotDelivered === true;
@@ -128,7 +130,7 @@ try {
     assert(await delivered(chat.id), "not marked delivered");
   });
 
-  await check("F2 a duplicate event gives one turn; strangers, groups and files start none", async () => {
+  await check("F2 a duplicate event gives one turn; strangers, group messages without an @ and stickers start none", async () => {
     const [chat] = await chats("dm");
     const since = Date.now();
     const m = feishu.dm("Reply with exactly once and nothing else.");
@@ -137,14 +139,16 @@ try {
     feishu.deliver(m);
     const dropped = [
       feishu.dm("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
-      feishu.dm("Reply exactly group", { chat_type: "group", chat_id: "oc_group" }),
-      feishu.dm("", { msg_type: "image", content: '{"image_key":"img_1"}' }),
+      feishu.dm("Reply exactly group", { chat_id: GROUP }),
+      feishu.dm("@_user_1 Reply exactly other", { chat_id: GROUP, mentions: [{ key: "@_user_1", id: { open_id: "ou_other" }, name: "Other" }] }),
+      feishu.at("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
+      feishu.dm("", { msg_type: "sticker", content: '{"file_key":"s_1"}' }),
     ];
     await sleep(5000);
     assert((await userMessages(chat.id)).length === 2, "not exactly one new message in the chat");
     assert(dropped.every((d) => !feishu.marks(d).length), "a dropped message got a mark");
     const posts = feishu.posts(since).map((p) => p.text);
-    assert(posts.length === 2 && /once/i.test(posts[0]) && /only read text in Feishu/.test(posts[1]), JSON.stringify(posts));
+    assert(posts.length === 2 && /once/i.test(posts[0]) && /can't read this kind of message in Feishu/.test(posts[1]), JSON.stringify(posts));
   });
 
   await check("F3 a quote stays in the DM's chat and brings the quoted card along", async () => {
@@ -264,42 +268,182 @@ try {
     }
   }
   const say = (word, ...lines) => [`Reply with exactly ${word} and nothing else.`, ...lines].join("\n");
-  /** Every post on both platforms, as "<channel> <text>". */
-  const allPosts = (since) => [...feishu.posts(since).map((p) => `${p.chat} ${p.text}`), ...slack.posts(since).map((p) => `${p.channel} ${p.markdown_text}`)];
+  /** Every post on both platforms, as "<channel> <text>". The fake Slack also lists the ones it refused. */
+  const allPosts = (since) => [...feishu.posts(since).map((p) => `${p.chat} ${p.text}`), ...slack.posts(since).filter((p) => p.channel !== slackIds.NOT_IN).map((p) => `${p.channel} ${p.markdown_text}`)];
   const only = (since, word, expected) => {
     const got = allPosts(since).filter((p) => p.includes(word));
     assert(got.length === expected.length && expected.every((re) => got.some((p) => re.test(p))), `${word}: ${JSON.stringify(got)}`);
   };
 
-  await check("F10 scheduled runs with both connected: each follows its lines; a refused group post and a run without a line reach the owner's DM", async () => {
+  const ended = (key, runOf) =>
+    until(`the end of ${key}`, async () => {
+      const run = await runOf(key);
+      return run && run.status !== "running" && (await userMessages(run.id)).length;
+    });
+
+  await check("F10 Slack: lines with Feishu connected too work as with Slack alone, and nothing reaches Feishu", async () => {
+    const since = Date.now();
+    const runs = {
+      dm: say("slack-dm", "Slack: dm"),
+      chan: say("slack-chan", `Slack: ${slackIds.CHAN}`),
+      notin: say("slack-notin", `Slack: ${slackIds.NOT_IN}`),
+      none: say("slack-none", "Slack: none"),
+      stopped: `Write a 2000-word essay about rivers. No tools.\nSlack: ${slackIds.CHAN}`,
+    };
+    await withRuns(runs, async (runOf) => {
+      const long = await until("the long run", async () => ((await runOf("stopped"))?.status === "running" ? runOf("stopped") : null));
+      await sleep(3000);
+      await client.cancelAgent(long.id);
+      await until("the posts", () => allPosts(since).length >= 4, 180_000);
+      await ended("none", runOf);
+      await sleep(3000);
+      only(since, "slack-dm", [new RegExp(`^${slackIds.DM} slack-dm\\W*$`)]);
+      only(since, "slack-chan", [new RegExp(`^${slackIds.CHAN} slack-chan\\W*$`)]);
+      only(since, "slack-notin", [new RegExp(`^${slackIds.DM} Couldn't post '.+' to ${slackIds.NOT_IN}: run /invite @.+ there, or use the channel ID\\.\\n\\nslack-notin\\W*$`)]);
+      only(since, "⚠️", [new RegExp(`^${slackIds.DM} ⚠️ Scheduled run '.+' (stopped before finishing|failed: )`)]);
+      assert(allPosts(since).length === 4 && !feishu.posts(since).length, JSON.stringify(allPosts(since)));
+      for (const key of ["dm", "chan", "notin", "stopped"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
+      assert(!(await delivered((await runOf("none")).id)), "a Slack: none run is marked delivered");
+    });
+  });
+
+  await check("F11 group: an @mention starts a thread with its own chat; the next one there reaches the same chat", async () => {
+    const since = Date.now();
+    const m = feishu.at("Reply with exactly grouped and nothing else.");
+    await marked(m, "CheckMark");
+    const [chat, extra] = await chats(m.message_id, false, GROUP);
+    assert(chat && !extra && chat.title.startsWith("[Feishu] #Lab - Reply with"), chat?.title);
+    const [frame] = await userMessages(chat.id);
+    assert(frame.includes(`place="channel" thread="${GROUP}:${m.message_id}"`) && frame.includes('sender="owner">\nReply with'), frame);
+    const more = feishu.at("Reply with exactly again and nothing else.", { thread: m.message_id });
+    await marked(more, "CheckMark");
+    assert((await userMessages(chat.id)).length === 2, "the @mention in the thread went elsewhere");
+    feishu.dm("Reply with exactly silent", { chat_id: GROUP, thread: m.message_id });
+    await sleep(3000);
+    const posts = feishu.posts(since);
+    assert(posts.length === 2 && posts.every((p) => p.chat === GROUP && p.thread === m.message_id) && /grouped/i.test(posts[0].text) && /again/i.test(posts[1].text), JSON.stringify(posts));
+  });
+
+  await check("F12 group: someone else's thread brings what can be read of it; no threads, a plain reply", async () => {
+    const stranger = { id: "ou_stranger", id_type: "open_id", sender_type: "user" };
+    const readable = feishu.at("the code is blue-42", { sender: stranger });
+    const m = feishu.at("Which code does the first message of this thread give? Reply with the code only.", { thread: readable.message_id });
+    await marked(m, "CheckMark");
+    const [chat] = await chats(readable.message_id, false, GROUP);
+    const [frame] = await userMessages(chat.id);
+    assert(/<context note="earlier messages in this Feishu thread[^\n]*\n\[ou_stranger\] @IT Bot the code is blue-42\n<\/context>/.test(frame), frame);
+    assert(/blue-42/.test(feishu.posts().at(-1).text), feishu.posts().at(-1).text);
+    const hidden = feishu.dm("not for the bot", { chat_id: GROUP, sender: stranger });
+    const n = feishu.at("Reply with exactly unseen and nothing else.", { thread: hidden.message_id });
+    await marked(n, "CheckMark");
+    assert(feishu.posts().at(-1).thread === hidden.message_id, JSON.stringify(feishu.posts().at(-1)));
+    const plain = feishu.at("Reply with exactly plain and nothing else.", { chat_id: PLAIN_GROUP });
+    await marked(plain, "CheckMark");
+    const post = feishu.posts().at(-1);
+    assert(post.chat === PLAIN_GROUP && !post.thread && post.reply === plain.message_id && post.type === "interactive" && /plain/i.test(post.text), JSON.stringify(post));
+  });
+
+  const home = async () => (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home;
+  await check("F13 files in: a picture in rich text and one sent as a file are saved and shown to the model; a lost one is named", async () => {
+    const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
+    const content_v2 = [[{ tag: "text", text: "What single color fills the attached picture? Reply with just the color name." }], [{ tag: "img", image_key: red }]];
+    const m = feishu.dm("", { msg_type: "post", content: JSON.stringify({ title: "", content: content_v2, content_v2 }) });
+    const since = m.at;
+    await marked(m, "CheckMark");
+    assert(/red/i.test(feishu.posts(since)[0]?.text), JSON.stringify(feishu.posts(since)));
+    const [chat] = await chats("dm");
+    const path = `${await home()}/inbox/feishu/${Number(m.create_time) / 1000}-image-1.png`;
+    const frame = (await userMessages(chat.id)).at(-1);
+    assert(frame.includes(`\n[image]\n[file: ${path}, image/png, `), frame);
+    assert(readFileSync(path).equals(feishu.files.get(red).bytes), "the saved picture differs");
+
+    const file = (bytes, name) => feishu.dm("", { msg_type: "file", content: JSON.stringify({ file_key: bytes ? feishu.addFile("file", bytes) : "file_gone", file_name: name }) });
+    const later = Date.now();
+    const blue = file(png(64, 64, [20, 20, 220]), "颜色.png");
+    await marked(blue, "CheckMark");
+    const gone = file(null, "gone.pdf");
+    await marked(gone, "CheckMark");
+    const [a, b] = (await userMessages(chat.id)).slice(-2);
+    assert(/\[file: \/[^\n]*-颜色\.png, image\/png, /.test(a) && /\[file: gone\.pdf could not be downloaded\]/.test(b), `${a}\n${b}`);
+    assert(/blue/i.test(feishu.posts(later).map((p) => p.text).join()), JSON.stringify(feishu.posts(later)));
+  });
+
+  await check("F14 feishu_send: a file outside the bot home is refused; a picture and a file reach the DM and a thread, and NO_REPLY stays silent", async () => {
+    const dir = await home();
+    writeFileSync(`${dir}/chart.png`, png(64, 64, [20, 200, 20]));
+    writeFileSync(`${dir}/笔记.txt`, "notes body");
+    writeFileSync(`${ROOT}/outside.txt`, "secret");
+    const since = Date.now();
+    const m = feishu.dm(
+      `First call the feishu_send tool with file="${ROOT}/outside.txt"; it will return an error, do not retry or copy it. Then call feishu_send once with file="${dir}/chart.png" and text="here it is". After that succeeds, reply with exactly NO_REPLY.`,
+    );
+    await approveUntil("the picture", () => feishu.marks(m).join() === "CheckMark");
+    const posts = feishu.posts(since).filter((p) => !p.text.startsWith("⏸"));
+    assert(posts.length === 2 && posts[0].text === "here it is" && posts[1].type === "image" && !posts[1].thread, JSON.stringify(posts));
+    assert(posts[1].file.bytes.equals(readFileSync(`${dir}/chart.png`)), "the sent picture differs");
+
+    const later = Date.now();
+    const t = feishu.dm(`Call the feishu_send tool once with only file="${dir}/笔记.txt". After it succeeds, reply with exactly NO_REPLY.`, { thread: pong });
+    await approveUntil("the file", () => feishu.marks(t).join() === "CheckMark");
+    const [file, extra] = feishu.posts(later).filter((p) => !p.text.startsWith("⏸"));
+    assert(!extra && file?.type === "file" && file.thread === pong && file.file.name === "笔记.txt" && String(file.file.bytes) === "notes body", JSON.stringify([file, extra]));
+    assert(!slack.posts(since).length, "something went to Slack");
+  });
+
+  await check("F15 group files: a picture beside the @mention is saved, seen and answered in the thread; feishu_send posts there, also in a group without threads", async () => {
+    const since = Date.now();
+    const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
+    const content = [[{ tag: "at", user_id: "@_user_1", user_name: "IT Bot" }, { tag: "text", text: " What single color fills the attached picture? Reply with just the color name." }], [{ tag: "img", image_key: red }]];
+    const m = feishu.at("", { msg_type: "post", content: JSON.stringify({ title: "", content, content_v2: content }) });
+    await marked(m, "CheckMark");
+    const [chat] = await chats(m.message_id, false, GROUP);
+    const [frame] = await userMessages(chat.id);
+    const path = `${await home()}/inbox/feishu/${Number(m.create_time) / 1000}-image-1.png`;
+    assert(frame.includes('place="channel"') && frame.includes(`\n[image]\n[file: ${path}, image/png, `) && readFileSync(path).equals(feishu.files.get(red).bytes), frame);
+    const [answer, extra] = feishu.posts(since);
+    assert(!extra && answer?.chat === GROUP && answer.thread === m.message_id && /red/i.test(answer.text), JSON.stringify([answer, extra]));
+
+    const send = `Call the feishu_send tool once with only file="${await home()}/笔记.txt". After it succeeds, reply with exactly NO_REPLY.`;
+    const sent = async (message) => {
+      await approveUntil("the file", () => feishu.marks(message).join() === "CheckMark");
+      const [file, more] = feishu.posts(message.at).filter((p) => !p.text.startsWith("⏸"));
+      assert(!more && file?.type === "file" && file.chat === message.chat_id && String(file.file.bytes) === "notes body", JSON.stringify([file, more]));
+      return file;
+    };
+    assert((await sent(feishu.at(send, { thread: m.message_id }))).thread === m.message_id, "the file left the thread");
+    const plain = feishu.at(send, { chat_id: PLAIN_GROUP });
+    const file = await sent(plain);
+    assert(!file.thread && file.reply === plain.message_id, JSON.stringify(file));
+  });
+
+  await check("F17 scheduled runs with both connected: each follows its lines, feishu_send 'here' too; a refused group post and a run without a line reach the owner's DM", async () => {
     const since = Date.now();
     const runs = {
       noline: say("sched-noline"),
       both: say("sched-both", `Slack: ${slackIds.CHAN}`, `Feishu: ${GROUP}`),
-      slackonly: say("sched-slackonly", "Slack: dm"),
       feishudm: say("sched-feishudm", "Feishu: dm"),
       notin: say("sched-notin", `Feishu: ${NOT_IN}`),
       none: say("sched-none", "Feishu: none"),
+      here: `Call the feishu_send tool once with only file="${await home()}/笔记.txt".\nAfter it succeeds, reply with exactly NO_REPLY.\nFeishu: ${GROUP}`,
     };
     await withRuns(runs, async (runOf) => {
-      await until("the posts", () => ["noline", "slackonly", "feishudm", "notin"].every((k) => allPosts(since).some((p) => p.includes(`sched-${k}`))) && allPosts(since).filter((p) => p.includes("sched-both")).length === 2, 180_000);
-      await until("the silent run's end", async () => {
-        const run = await runOf("none");
-        return run && run.status !== "running" && (await userMessages(run.id)).length;
-      });
+      await approveUntil("the posts", () => feishu.posts(since).some((p) => p.file) && ["noline", "feishudm", "notin"].every((k) => allPosts(since).some((p) => p.includes(`sched-${k}`))) && allPosts(since).filter((p) => p.includes("sched-both")).length === 2, 180_000);
+      await ended("none", runOf);
+      await ended("here", runOf);
       await sleep(3000);
       only(since, "sched-noline", [new RegExp(`^${slackIds.DM} sched-noline\\W*\\n\\n_This schedule names no target\\. .*"Feishu: dm"`)]);
       only(since, "sched-both", [new RegExp(`^${slackIds.CHAN} sched-both\\W*$`), new RegExp(`^${GROUP} sched-both\\W*$`)]);
-      only(since, "sched-slackonly", [new RegExp(`^${slackIds.DM} sched-slackonly\\W*$`)]);
       only(since, "sched-feishudm", [new RegExp(`^${CHAT} sched-feishudm\\W*$`)]);
       only(since, "sched-notin", [new RegExp(`^${CHAT} Couldn't post '.+' to ${NOT_IN}: add the bot to that group, or check the group ID \\(.*230002\\)\\)\\.\\n\\nsched-notin`)]);
       only(since, "sched-none", []);
-      for (const key of ["noline", "both", "slackonly", "feishudm", "notin"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
+      const [sent, extra] = feishu.posts(since).filter((p) => p.file);
+      assert(!extra && sent.chat === GROUP && !sent.thread && String(sent.file.bytes) === "notes body", JSON.stringify([sent, extra]));
+      for (const key of ["noline", "both", "feishudm", "notin", "here"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
       assert(!(await delivered((await runOf("none")).id)), "a Feishu: none run is marked delivered");
     });
   });
 
-  await check("F11 a scheduled run's problems go to the DM on its platform: ⏸ and ⚠️", async () => {
+  await check("F18 a scheduled run's problems go to the DM on its platform: ⏸ and ⚠️", async () => {
     const since = Date.now();
     await withRuns({ waits: `Use the Write tool to create the file ${ROOT}/waits.txt with the content x, then reply with exactly sched-waits.\nFeishu: ${GROUP}` }, async (runOf) => {
       await until("the ⏸ line", () => feishu.posts(since).some((p) => p.text.startsWith("⏸")));
@@ -312,7 +456,7 @@ try {
     });
   });
 
-  await check("F12 an agent asked for a schedule in the Feishu DM ends its prompt with Feishu: dm", async () => {
+  await check("F19 an agent asked for a schedule in the Feishu DM ends its prompt with Feishu: dm", async () => {
     const m = feishu.dm("Create a Paseo schedule with the create_schedule tool: every day at 09:00 Asia/Tokyo, send me a one-line joke. Do not run it now.");
     const list = () => [JSON.parse(cli(["schedule", "ls", "--json"]))].flat();
     const [made] = await approveUntil("the schedule", () => list().length && list());
@@ -325,7 +469,7 @@ try {
     }
   });
 
-  await check("F13 with Slack off, what was meant for it comes to the Feishu DM with the reason; no line means the Feishu DM", async () => {
+  await check("F20 with Slack off, what was meant for it comes to the Feishu DM with the reason; no line means the Feishu DM", async () => {
     await saveBot("slack", { ...slackCfg, enabled: false }, "off");
     const since = Date.now();
     await withRuns({ off: say("sched-off", `Slack: ${slackIds.CHAN}`), twice: say("sched-twice", "Slack: dm", "Feishu: dm"), alone: say("sched-alone") }, async (runOf) => {
@@ -339,7 +483,7 @@ try {
     });
   });
 
-  await check("F14 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
+  await check("F16 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");
     await client.close();

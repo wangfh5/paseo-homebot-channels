@@ -140,7 +140,7 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
         onPress={run(() => disconnect({ botId }))}
       />
       <Note colors={colors}>
-        {`DM ${bot.name} in Feishu to talk to it. Groups, files and pictures do not work yet.`}
+        {`DM ${bot.name} in Feishu to talk to it, or add it to a group and @mention it there. A schedule whose prompt ends with "Feishu: dm" posts its results to your DM.`}
       </Note>
       <Note colors={colors}>
         Do not connect this app anywhere else: Feishu gives each message to only one of an app's connections.

@@ -1,7 +1,6 @@
 import type { ActiveTurnBehavior, ConnectorStatus } from "../shared/contract";
 
-// What routing and replies need from a chat platform. One Platform is one bot's connection to it. FullPlatform adds
-// what only Slack does so far: sending files, and linking an owner by hand.
+// What routing and replies need from a chat platform. One Platform is one bot's connection to it.
 
 export interface PlatformName {
   /** In frames, labels, message ids and the inbox folder. Stored in existing chats: never change it. */
@@ -36,7 +35,7 @@ export interface IncomingMessage {
   /** In a thread under this bot's own post. */
   underBotPost: boolean;
   files: IncomingFile[];
-  /** Nothing in it can reach the chat yet, such as a picture without text: the owner is told so. */
+  /** Nothing in it can reach the chat, such as a sticker: the owner is told so. */
   unsupported?: boolean | undefined;
 }
 
@@ -51,7 +50,14 @@ export interface IncomingFile {
   mimetype?: string | undefined;
   size?: number | undefined;
   /** Its content, at most `max` bytes; missing when the platform gave no way to fetch it. */
-  download?: ((max: number) => Promise<Buffer>) | undefined;
+  download?: ((max: number) => Promise<Download>) | undefined;
+}
+
+/** `name` and `mimetype` when only the download tells them. */
+export interface Download {
+  bytes: Buffer;
+  name?: string | undefined;
+  mimetype?: string | undefined;
 }
 
 export type Mark = "seen" | "done" | "failed" | "stopped";
@@ -67,6 +73,8 @@ export interface Platform extends PlatformName {
   stop(): void;
   /** Posts Markdown, top-level or in a thread. */
   post(channel: string, markdown: string, threadId?: string): Promise<unknown>;
+  /** Sends a local file, with a comment. */
+  upload(channel: string, path: string, threadId?: string, comment?: string): Promise<void>;
   /** Sets a message's status reaction; the final marks replace "seen". */
   mark(channel: string, id: string, mark: Mark): Promise<void>;
   /** The messages of a thread before `beforeId`, oldest first. */
@@ -77,10 +85,4 @@ export interface Platform extends PlatformName {
   channelName(channel: string): Promise<string>;
   /** When `error` means the bot cannot post in that channel: what the owner can do about it. Else null. */
   cannotPostHint(error: unknown): string | null;
-}
-
-export interface FullPlatform extends Platform {
-  /** Posts to a user directly and returns the DM's channel. */
-  openDm(userId: string, markdown: string): Promise<string>;
-  upload(channel: string, path: string, threadId?: string, comment?: string): Promise<void>;
 }
