@@ -346,7 +346,7 @@ try {
     assert(!slack.posts(since).length, "something went to Slack");
   });
 
-  await check("F15 group files: a picture and an attachment beside the @mention are saved, the picture is seen and answered in the thread; feishu_send posts there, also in a group without threads", async () => {
+  await check("F15 group files: a picture and an attachment beside the @mention are saved, the picture is seen and answered in the thread; a file asked about by a quote or in its thread comes along; feishu_send posts there, also in a group without threads", async () => {
     const since = Date.now();
     const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
     const notes = feishu.addFile("file", Buffer.from("attached"));
@@ -360,6 +360,19 @@ try {
     assert(readFileSync(path.replace("image-1.png", "a.txt"), "utf8") === "attached", "the attachment was not saved");
     const [answer, extra] = feishu.posts(since);
     assert(!extra && answer?.chat === GROUP && answer.thread === m.message_id && /red/i.test(answer.text), JSON.stringify([answer, extra]));
+
+    // A file cannot carry an @mention: the message or thread that asks about it brings it.
+    const report = () => feishu.dm("", { chat_id: GROUP, msg_type: "file", content: JSON.stringify({ file_key: feishu.addFile("file", Buffer.from("the code is teal-77")), file_name: "report.txt" }) });
+    for (const about of ["quote", "thread"]) {
+      const file = report();
+      const ask = feishu.at("Which code does the attached file give? Read it and reply with the code only.", { [about]: file.message_id });
+      await marked(ask, "CheckMark");
+      const [opened] = await chats(about === "quote" ? ask.message_id : file.message_id, false, GROUP);
+      const [asked] = await userMessages(opened.id);
+      const saved = `${await home()}/inbox/feishu/${Number(file.create_time) / 1000}-report.txt`;
+      assert(asked.includes(`[owner] [file: report.txt]\n[file: ${saved}, `) && asked.indexOf(saved) < asked.indexOf("</context>"), asked);
+      assert(/teal-77/.test(feishu.posts(ask.at).at(-1)?.text), JSON.stringify(feishu.posts(ask.at)));
+    }
 
     const send = `Call the feishu_send tool once with only file="${await home()}/笔记.txt". After it succeeds, reply with exactly NO_REPLY.`;
     const sent = async (message) => {

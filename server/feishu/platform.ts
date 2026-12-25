@@ -5,7 +5,7 @@ import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
 import { chunk, size } from "../text";
 import { type FeishuError, call, clientOptions, lark } from "./api";
-import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType } from "./text";
+import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType, resources } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
 
@@ -231,9 +231,12 @@ export class FeishuPlatform implements Platform {
   }
 
   /** `from`: this bot ("bot"), the owner, another app, or a person's `open_id`. */
-  private read({ sender, msg_type, body, mentions }: Item) {
+  private read({ message_id, create_time, sender, msg_type, body, mentions }: Item) {
     const id = sender?.id ?? "someone";
     const from = id === this.cfg.appId ? "bot" : id === this.cfg.ownerUserId ? "owner" : sender?.sender_type === "app" ? `app ${id}` : id;
-    return { from, text: messageText(msg_type ?? "", body?.content ?? "", mentions) };
+    const type = msg_type ?? "";
+    const content = body?.content ?? "";
+    const files = resources(type, content).map((file) => ({ name: file.name, download: (max: number) => this.download(message_id!, file, max) }));
+    return { from, text: messageText(type, content, mentions), ts: String(Number(create_time) / 1000), files };
   }
 }

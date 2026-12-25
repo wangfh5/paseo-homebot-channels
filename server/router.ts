@@ -5,7 +5,7 @@ import type { BotFeishu, BotSlack, ConnectorStatus, FeishuSettings, SlackSetting
 import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
 import { FeishuPlatform } from "./feishu/platform";
 import { type PaseoApi, currentHandle } from "./handle";
-import type { ConnectionSettings, FullPlatform, IncomingMessage, Platform } from "./platform";
+import type { ConnectionSettings, EarlierMessage, FullPlatform, IncomingMessage, Platform } from "./platform";
 import { SlackPlatform } from "./slack/platform";
 import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, welcome, wrap } from "./text";
 
@@ -197,7 +197,7 @@ async function deliver(run: Running, e: IncomingMessage) {
   const rootId = e.threadId ?? e.id;
   const inThread = rootId !== e.id;
   let target: string | null;
-  let context: string | undefined;
+  let earlier: EarlierMessage[] = [];
   let create: { key: string; title: string } | null = null;
   let key: string;
 
@@ -216,8 +216,7 @@ async function deliver(run: Running, e: IncomingMessage) {
     target = await sideChatFor(paseo, key);
     if (!target && !dm && !mentioned && !e.underBotPost) return;
     if (!target && !command) {
-      const earlier = inThread ? await platform.earlier(e.channel, rootId, e.id).catch((error) => (log("thread not read:", String(error)), [])) : [];
-      if (earlier.length) context = threadHistory(earlier);
+      if (inThread) earlier = await platform.earlier(e.channel, rootId, e.id).catch((error) => (log("thread not read:", String(error)), []));
       create = { key, title: sideTitle(name, dm ? "DM thread" : `#${await platform.channelName(e.channel)}`, text) };
     }
   }
@@ -229,7 +228,13 @@ async function deliver(run: Running, e: IncomingMessage) {
   }
   // 👀 first: a fast turn's ✅ must not land before it. A message without its mark still goes through.
   await platform.mark(e.channel, e.id, "seen").catch((error) => log("reaction failed:", String(error)));
-  const files = await saveFiles(run, e);
+  const quoted = e.quoteId ? await platform.quoted?.(e.quoteId).catch((error) => log("quoted message not read:", String(error))) : undefined;
+  // What the message is about, the one it quotes or a new chat's thread starts with, brings its files too.
+  const [about, files] = await Promise.all([saveFiles(run, quoted ?? earlier[0]), saveFiles(run, e)]);
+  // A quoted message is there whole, up to 20,000 characters: it may be a long list.
+  const before = quoted ? threadHistory([quoted], 1, 20_000, 20_000) : e.quoteId ? "(this message could not be read)" : threadHistory(earlier);
+  const context = [before, ...about.lines].filter(Boolean).join("\n");
+  const images = [...about.images, ...files.images];
   const frame = wrap(platform, {
     place: dm ? "dm" : "channel",
     // Where the reply goes: a top-level DM stays top-level; a channel message always gets a thread.
@@ -238,18 +243,17 @@ async function deliver(run: Running, e: IncomingMessage) {
     ts: e.ts,
     late: lateness(e.ts),
     text: [text, ...files.lines].filter(Boolean).join("\n"),
-    context,
-    quote: e.quoteId && (await quote(platform, e.quoteId)),
+    [e.quoteId ? "quote" : "context"]: context,
   });
   const messageId = uuidv5(`${source}:${account}:${e.channel}:${e.id}`);
   try {
-    if (create) target = await createSideChat(paseo, run.bot, { source, ...create, frame, messageId, images: files.images });
+    if (create) target = await createSideChat(paseo, run.bot, { source, ...create, frame, messageId, images });
     else
       await paseo.agents.ref(target!).send(frame, {
         messageId,
         // `stop` / `停` always interrupts; other messages follow the bot's configured behavior (default: steer).
         activeTurnBehavior: resolveActiveTurnBehavior(text, platform.cfg.activeTurnBehavior),
-        ...(files.images.length ? { images: files.images } : {}),
+        ...(images.length ? { images } : {}),
       });
     // Before the turn ends, so the Bots row never flashes this chat's finish as unread.
     await setDelivered(paseo, target!, true).catch((error) => log("delivered mark failed:", String(error)));
@@ -259,12 +263,6 @@ async function deliver(run: Running, e: IncomingMessage) {
     await platform.post(e.channel, "Not delivered; see the Paseo plugin log.", dm ? e.threadId : rootId).catch(() => {});
     await platform.mark(e.channel, e.id, "failed");
   }
-}
-
-/** The message the owner replies to, up to 20,000 characters: a long list must be there whole. */
-async function quote(platform: Platform, id: string) {
-  const message = await platform.quoted?.(id).catch((error) => log("quoted message not read:", String(error)));
-  return message ? threadHistory([message], 1, 20_000, 20_000) : "(this message could not be read)";
 }
 
 /** Whether the chat's harness offers a slash command (`compact` on Claude Code, Codex, pi and Antigravity). */
@@ -338,21 +336,21 @@ const MAX_FILE = 20 * 1024 * 1024;
 const MAX_IMAGE = 5 * 1024 * 1024;
 
 /** Saves up to 8 files under `<home>/inbox/<source>/`; pictures also go to the model inline. */
-async function saveFiles(run: Running, e: IncomingMessage) {
+async function saveFiles(run: Running, { ts, files = [] }: Partial<EarlierMessage> = {}) {
   const lines: string[] = [];
   const images: { data: string; mimeType: string }[] = [];
-  if (!e.files.length) return { lines, images };
+  if (!files.length) return { lines, images };
   const dir = join(run.bot.home, "inbox", run.platform.source);
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, "..", ".gitignore"))) writeFileSync(join(dir, "..", ".gitignore"), "*\n");
-  for (const f of e.files.slice(0, 8)) {
+  for (const f of files.slice(0, 8)) {
     let name = safeName(f.name ?? "file");
     try {
       if (!f.download || (f.size ?? 0) > MAX_FILE) throw new Error("no download address, or larger than 20 MB");
       const { bytes, ...found } = await f.download(MAX_FILE);
       name = safeName(found.name ?? name);
       const mime = found.mimetype ?? f.mimetype ?? "application/octet-stream";
-      const path = join(dir, `${e.ts}-${name}`);
+      const path = join(dir, `${ts}-${name}`);
       if (!existsSync(path)) writeFileSync(path, bytes);
       lines.push(`[file: ${path}, ${mime}, ${size(bytes.length)}]`);
       if (/^image\/(png|jpeg|gif|webp)$/.test(mime) && bytes.length <= MAX_IMAGE) images.push({ data: bytes.toString("base64"), mimeType: mime });
@@ -361,7 +359,7 @@ async function saveFiles(run: Running, e: IncomingMessage) {
       lines.push(`[file: ${name} could not be downloaded]`);
     }
   }
-  if (e.files.length > 8) lines.push(`[${e.files.length - 8} more files were not downloaded]`);
+  if (files.length > 8) lines.push(`[${files.length - 8} more files were not downloaded]`);
   return { lines, images };
 }
 
