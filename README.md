@@ -1,6 +1,6 @@
 # paseo-homebot-channels
 
-**Slack and Feishu are optional ways into your [Homebot](https://github.com/wangfh5/paseo-homebot) workspace.** Send the bot a DM, or on Slack mention it in a channel. The plugin routes messages to native [Paseo](https://paseo.sh) side chats, so your main chat stays free. Paseo runs the agents and schedules. Homebot supplies the same instructions, skills and memory you use in the workspace.
+**Slack and Feishu are optional ways into your [Homebot](https://github.com/wangfh5/paseo-homebot) workspace.** Send the bot a DM, or mention it in a Slack channel or a Feishu group. The plugin routes messages to native [Paseo](https://paseo.sh) side chats, so your main chat stays free. Paseo runs the agents and schedules. Homebot supplies the same instructions, skills and memory you use in the workspace.
 
 [Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
@@ -48,7 +48,7 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 
 ## Connect a bot to Feishu
 
-You can talk to the bot in its Feishu DM. Group messages, files and pictures, and results of scheduled runs do not work in Feishu yet. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
+You can talk to the bot in its Feishu DM and @mention it in groups. Files and pictures, and results of scheduled runs, do not work in Feishu yet. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
 
 1. Open **Settings › Plugins › Homebot channels › Feishu** and press **Get QR code** on the bot's card.
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
@@ -56,6 +56,8 @@ You can talk to the bot in its Feishu DM. Group messages, files and pictures, an
 
 - DM the bot: a separate "[Feishu] DM" chat in the bot's workspace answers. Reply **in a thread** under any message for a "[Feishu] DM thread" chat of its own that starts with that thread.
 - A plain (quote) reply stays in the DM's chat and brings the quoted message along, so "tell me more about number 3" works under a list.
+- In a group, add the bot, then @mention it: it answers in a thread under your message, from a "[Feishu] #group name" chat of that thread's own. @mention it **every time**, also inside the thread; without that Feishu does not pass the message on. @mention it in a thread someone else started and it answers there.
+- It cannot read what others write in a group: at most the message you reply to, or the first message of a thread. Paste in anything else it should know.
 - `stop` or `停`, `!new`, `!compact`, **While busy** and the idle archive work as on Slack.
 - The bot's mark on your message: typing (working on it), a green check (answered), a red cross (failed) or a grey crossed-out bell (stopped).
 - Text and rich text reach the bot. A picture inside a text shows it only as `[image]`; a message with nothing but a picture or file gets a short "not supported yet".
@@ -120,14 +122,14 @@ npm install
 npm run typecheck
 npm run test:unit
 npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5 (IT_MODEL overrides)
-npm run test:it:feishu   # about 3 minutes, the same for Feishu DMs
+npm run test:it:feishu   # about 3 minutes, the same for Feishu DMs and groups
 ```
 
 The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
 `test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
-`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, threads, quotes, marks, refused cards, a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
+`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, groups, threads, quotes, marks, refused cards, a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
 
 Three environment variables are **test only**; production daemons never set them. The daemon passes its environment to the plugin process.
 
@@ -153,6 +155,8 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - `slack_send` sends only files inside the bot's home or the system temp folder.
 - Long replies are posted as at most two messages, then "cut here"; the full reply is in Paseo.
 - A Feishu card holds at most five tables, and no picture from the web: further tables show as code blocks, pictures as links. A reply Feishu still refuses as a card arrives as plain text.
+- Reading the other messages of a Feishu group takes the sensitive permission `im:message.group_msg`, which the plugin does not ask for. Even the message you reply to can be unreadable then; the bot is told so for a quote.
+- In a Feishu group without threads the bot answers with a plain reply, and every @mention there gets a chat of its own.
 - If the message a Feishu thread hangs from was recalled, the reply there cannot be posted; it is in Paseo.
 - Connecting Feishu, and changing its settings, needs the daemon to listen on TCP, like the self-connect below.
 - The bot workspace has a "Feishu" Explorer tab, but homebot's Bot panel has no button for it yet; use the settings screen.

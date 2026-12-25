@@ -96,7 +96,7 @@ export class FeishuPlatform implements Platform {
           else dropped();
         };
         if (chat_type === "p2p") receive();
-        else void this.openId().then(receive, (error: FeishuError) => dropped(`, the bot's own ID is unknown: ${error.message}`));
+        else void this.openId().then(receive).catch((error: Error) => dropped(`: ${error.message}`));
       },
     });
     void this.socket.start({ eventDispatcher });
