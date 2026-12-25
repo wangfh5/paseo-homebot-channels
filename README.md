@@ -61,7 +61,7 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 - `stop` or `停`, `!new`, `!compact`, **While busy** and the idle archive work as on Slack.
 - The bot's mark on your message: typing (working on it), a green check (answered), a red cross (failed) or a grey crossed-out bell (stopped).
 - Send text, pictures, files, voice messages and videos; files are saved under the bot's `inbox/feishu/`, and pictures are also shown to the model. A sticker, a card or forwarded messages get a short "can't read this kind of message". A picture in a message you quote, or earlier in a thread, shows only as `[image]`.
-- In a group, put pictures in the same message as the @mention. A file message cannot carry an @mention, so send files in the DM.
+- In a group, put pictures and files in the same message as the @mention: type the text first, then attach. A file sent on its own cannot carry an @mention.
 - The bot can send pictures (up to 10 MB) and other files (up to 25 MB), and post extra messages, with its `feishu_send` tool.
 
 - Do not connect the same app anywhere else, such as on another computer or in another program: Feishu gives each message to only one of an app's connections, at random.
