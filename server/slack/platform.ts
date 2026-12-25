@@ -67,7 +67,7 @@ export class SlackPlatform implements FullPlatform {
         name,
         mimetype,
         size,
-        download: url ? (max) => download(botToken, url, max) : undefined,
+        download: url ? async (max) => ({ bytes: await download(botToken, url, max) }) : undefined,
       })),
     };
   }
@@ -101,7 +101,8 @@ export class SlackPlatform implements FullPlatform {
     return channelName(this.cfg.botToken, channel);
   }
 
-  upload(channel: string, path: string, threadTs?: string, comment?: string) {
+  async upload(channel: string, path: string, threadTs?: string, comment?: string) {
+    if (channel.startsWith("#")) throw new Error("Use the channel ID (C…) to post files.");
     return upload(this.cfg.botToken, channel, path, threadTs, comment);
   }
 

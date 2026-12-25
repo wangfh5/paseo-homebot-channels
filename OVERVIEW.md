@@ -21,12 +21,13 @@ Homebot Channels connects Slack and Feishu to native Paseo side chats. Each bot 
 
 ## Feishu
 
-So far you can talk to a bot in its Feishu DM. Groups, files and pictures in either direction, and results of scheduled runs do not work there yet.
+So far you can talk to a bot in its Feishu DM. Groups and results of scheduled runs do not work there yet.
 
 - Each bot gets its own Feishu app, created by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
 - DMs, threads in the DM, `stop`, `!new`, `!compact`, While busy, "⏸ Waiting for approval", worker results and the idle archive work as on Slack, in chats titled "[Feishu] DM - …" and "[Feishu] DM thread - …".
 - A quote reply stays in the DM's chat and brings the quoted message along; only a reply in a thread opens a chat of its own.
 - Answers are Markdown cards. The bot's marks are a typing face, a green check, a red cross and a grey crossed-out bell, for working, answered, failed and stopped.
+- Pictures and files you send work as on Slack, saved under `inbox/feishu/`; so do voice messages and videos, as files. The bot sends pictures (up to 10 MB), other files (up to 25 MB) and extra messages with a `feishu_send` tool.
 - A bot can be on Slack and Feishu at once, with separate chats. Everything goes back to the platform it was asked on.
 
 ## Scheduled runs

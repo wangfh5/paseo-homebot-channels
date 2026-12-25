@@ -224,7 +224,7 @@ async function deliver(run: Running, e: IncomingMessage) {
   if (command) return runCommand(run, e, command, target, dm && !inThread, key);
 
   if (e.unsupported) {
-    await platform.post(e.channel, `I can only read text in ${name} so far. Files, pictures and other kinds of messages are not supported yet.`, dm ? e.threadId : rootId);
+    await platform.post(e.channel, `I can't read this kind of message in ${name} yet. Text, pictures and files work.`, dm ? e.threadId : rootId);
     return;
   }
   // 👀 first: a fast turn's ✅ must not land before it. A message without its mark still goes through.
@@ -346,11 +346,12 @@ async function saveFiles(run: Running, e: IncomingMessage) {
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, "..", ".gitignore"))) writeFileSync(join(dir, "..", ".gitignore"), "*\n");
   for (const f of e.files.slice(0, 8)) {
-    const name = safeName(f.name ?? "file");
-    const mime = f.mimetype ?? "application/octet-stream";
+    let name = safeName(f.name ?? "file");
     try {
       if (!f.download || (f.size ?? 0) > MAX_FILE) throw new Error("no download address, or larger than 20 MB");
-      const bytes = await f.download(MAX_FILE);
+      const { bytes, ...found } = await f.download(MAX_FILE);
+      name = safeName(found.name ?? name);
+      const mime = found.mimetype ?? f.mimetype ?? "application/octet-stream";
       const path = join(dir, `${e.ts}-${name}`);
       if (!existsSync(path)) writeFileSync(path, bytes);
       lines.push(`[file: ${path}, ${mime}, ${size(bytes.length)}]`);
@@ -371,7 +372,7 @@ export function runsFor(agent: PluginHookAgent): Running[] {
   return [running.slack.get(hb.botId), running.feishu.get(hb.botId)].filter((run) => !!run);
 }
 
-/** Its Slack connection, for scheduled runs and `slack_send`. */
+/** Its Slack connection, for scheduled runs. */
 export function slackRunFor(agent: PluginHookAgent) {
   return runsFor(agent).length ? running.slack.get(homebotOf(agent.metadata)!.botId) : undefined;
 }

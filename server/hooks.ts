@@ -1,7 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homebotOf } from "./bots";
 import { capture } from "./handle";
-import { FEISHU_NOTE } from "./feishu/agent";
+import { FEISHU_NOTE, feishuSend } from "./feishu/agent";
 import { permissionBefore, turnAfter } from "./replies";
 import { configuredOn, sync } from "./router";
 import { SLACK_NOTE, slackSend } from "./slack/agent";
@@ -30,7 +30,7 @@ export function registerHooks(server: PluginServerContext) {
       return {
         ...request,
         appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...(slack ? [SLACK_NOTE] : []), ...(feishu ? [FEISHU_NOTE] : [])],
-        tools: [...(request.tools ?? []), ...(slack ? [slackSend] : [])],
+        tools: [...(request.tools ?? []), ...(slack ? [slackSend] : []), ...(feishu ? [feishuSend] : [])],
       };
     }),
   );

@@ -48,7 +48,7 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 
 ## Connect a bot to Feishu
 
-You can talk to the bot in its Feishu DM. Group messages, files and pictures, and results of scheduled runs do not work in Feishu yet. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
+You can talk to the bot in its Feishu DM. Group messages and results of scheduled runs do not work in Feishu yet. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
 
 1. Open **Settings › Plugins › Homebot channels › Feishu** and press **Get QR code** on the bot's card.
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
@@ -58,7 +58,8 @@ You can talk to the bot in its Feishu DM. Group messages, files and pictures, an
 - A plain (quote) reply stays in the DM's chat and brings the quoted message along, so "tell me more about number 3" works under a list.
 - `stop` or `停`, `!new`, `!compact`, **While busy** and the idle archive work as on Slack.
 - The bot's mark on your message: typing (working on it), a green check (answered), a red cross (failed) or a grey crossed-out bell (stopped).
-- Text and rich text reach the bot. A picture inside a text shows it only as `[image]`; a message with nothing but a picture or file gets a short "not supported yet".
+- Send text, pictures, files, voice messages and videos; files are saved under the bot's `inbox/feishu/`, and pictures are also shown to the model. A sticker, a card or forwarded messages get a short "can't read this kind of message". A picture in a message you quote, or earlier in a thread, shows only as `[image]`.
+- The bot can send pictures (up to 10 MB) and other files (up to 25 MB), and post extra messages, with its `feishu_send` tool.
 
 - Do not connect the same app anywhere else, such as on another computer or in another program: Feishu gives each message to only one of an app's connections, at random.
 - **Disconnect** deletes the credentials from this computer. The app stays in Feishu until you delete it in the developer console; connecting again creates a new one.
@@ -80,7 +81,7 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 
 - Only the linked owner's messages start turns. Messages from anyone else in a thread the owner brings the bot into reach the model as context, marked as information rather than instructions; that is still untrusted text.
 - Slack and Feishu chats run on the bot's main provider, model and mode (`main` in `homebot.json`; default Claude in Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
-- `slack_send` sends only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
+- `slack_send` and `feishu_send` send only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
 - Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch. The Feishu app secret lives there too; the Feishu screen never receives it.
 
 ## Layout
@@ -91,17 +92,18 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 | `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's RPCs |
 | `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines |
 | `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `FullPlatform` adds what only Slack does so far |
+| `server/send.ts` | `slack_send` and `feishu_send`: one tool, with each platform's description and channel IDs |
 | `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
-| `server/hooks.ts` | `agent.open.before` (the notes and `slack_send`), `turn.after`, `permission.before`, workspace changes |
-| `server/feishu/platform.ts` | `FeishuPlatform`, a `Platform`: one long connection; sending cards, reactions, threads and quotes |
+| `server/hooks.ts` | `agent.open.before` (the notes and send tools), `turn.after`, `permission.before`, workspace changes |
+| `server/feishu/platform.ts` | `FeishuPlatform`, a `Platform`: one long connection; sending cards, files both ways, reactions, threads and quotes |
 | `server/feishu/text.ts` | pure helpers: events and message formats in, Markdown a card accepts out |
-| `server/feishu/agent.ts` | the note agents get while Feishu is on |
+| `server/feishu/agent.ts` | what agents get while Feishu is on: the Feishu note and `feishu_send`'s description |
 | `server/feishu/setup.ts` | connecting by QR code, the Feishu settings, the card's other actions |
 | `server/feishu/api.ts` | loads the Feishu SDK; calls with rate-limit retries; errors without the secret |
 | `server/slack/platform.ts` | `SlackPlatform`, the one `FullPlatform`: which events are messages, and Slack's side of each operation |
-| `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send` |
+| `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send`'s description |
 | `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API calls (posts, reactions, threads, files, Verify); one Socket Mode connection |
 | `shared/contract.ts`, `shared/manifest.ts` | settings schema and RPCs; the app manifest and scopes |
@@ -127,7 +129,7 @@ The integration tests need the `paseo` CLI (the same version as the `@getpaseo/c
 
 `test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
-`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, threads, quotes, marks, refused cards, a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
+`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, threads, quotes, marks, refused cards, files both ways, a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
 
 Three environment variables are **test only**; production daemons never set them. The daemon passes its environment to the plugin process.
 
@@ -148,9 +150,9 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - `!new` in a thread clears that thread's chat in place; its Paseo timeline still shows the earlier messages above the session switch.
 - The PNG export is web only (desktop and web app); the native apps hide the button.
 - Paseo accepts an identical retried message silently, so a Slack event redelivered after a plugin restart is not answered twice but gets 👀 again.
-- The Slack and Feishu notes and `slack_send` are added when a bot chat opens. A main that was already open before that platform was set up gets them at its next reopen (a new main, a daemon restart or a plugin reload).
+- The Slack and Feishu notes and send tools are added when a bot chat opens. A main that was already open before that platform was set up gets them at its next reopen (a new main, a daemon restart or a plugin reload).
 - If a thread's side chat was deleted (not archived) and the thread is not under a bot post, a reply there needs an @mention to open a new chat.
-- `slack_send` sends only files inside the bot's home or the system temp folder.
+- `slack_send` and `feishu_send` send only files inside the bot's home or the system temp folder.
 - Long replies are posted as at most two messages, then "cut here"; the full reply is in Paseo.
 - A Feishu card holds at most five tables, and no picture from the web: further tables show as code blocks, pictures as links. A reply Feishu still refuses as a card arrives as plain text.
 - If the message a Feishu thread hangs from was recalled, the reply there cannot be posted; it is in Paseo.
