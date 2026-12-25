@@ -14,19 +14,28 @@ const MAX_CARD = 9000;
 
 /** In MB. Feishu's documents say 30, but its API answers files above about 26 with "Internal Error". */
 const MAX_UPLOAD = 25;
+/** The group does not support threads. */
+const NO_THREADS = 230071;
+/** Among others, reading group messages that do not mention the bot: that takes `im:message.group_msg`, which the app does not ask for. */
+const NO_PERMISSION = 230027;
 
 type Item = NonNullable<NonNullable<Awaited<ReturnType<Client["im"]["message"]["list"]>>["data"]>["items"]>[number];
 
 /** Where a message goes: a chat, a person's DM, or the thread under a message. */
 type Target = { chat: string } | { user: string } | { thread: string };
 
-/** Sends one message of any type. */
+/** Sends one message of any type; a group without threads gets a normal reply. */
 function sendMessage(client: Client, to: Target, msg_type: string, content: object) {
   const data = { msg_type, content: JSON.stringify(content) };
+  if ("thread" in to) {
+    const reply = (reply_in_thread: boolean) => call<{ chat_id?: string }>(() => client.im.message.reply({ path: { message_id: to.thread }, data: { ...data, reply_in_thread } }));
+    return reply(true).catch((error: FeishuError) => {
+      if (error.code !== NO_THREADS) throw error;
+      return reply(false);
+    });
+  }
   return call<{ chat_id?: string }>(() =>
-    "thread" in to
-      ? client.im.message.reply({ path: { message_id: to.thread }, data: { ...data, reply_in_thread: true } })
-      : client.im.message.create({ params: { receive_id_type: "chat" in to ? "chat_id" : "open_id" }, data: { ...data, receive_id: "chat" in to ? to.chat : to.user } }),
+    client.im.message.create({ params: { receive_id_type: "chat" in to ? "chat_id" : "open_id" }, data: { ...data, receive_id: "chat" in to ? to.chat : to.user } }),
   );
 }
 
@@ -48,6 +57,7 @@ export class FeishuPlatform implements Platform {
   private readonly client: Client;
   private socket: WSClient | null = null;
   private failure: string | null = null;
+  private self: Promise<string> | null = null;
 
   constructor(
     public cfg: BotFeishu,
@@ -84,9 +94,15 @@ export class FeishuPlatform implements Platform {
     const eventDispatcher = new (lark().EventDispatcher)({ logger: options.logger }).register({
       // Returns at once: Feishu sends an event again when it is not acknowledged within 3 seconds.
       "im.message.receive_v1": (event) => {
-        const message = parseEvent(event, (messageId, file, max) => this.download(messageId, file, max));
-        if (message) this.onMessage(message);
-        else console.log(`[channels:feishu] dropped message ${event.message.message_id} (${event.message.message_type}, ${event.message.chat_type} ${event.message.chat_id})`);
+        const { message_id, message_type, chat_type, chat_id } = event.message;
+        const dropped = (why = "") => console.log(`[channels:feishu] dropped message ${message_id} (${message_type}, ${chat_type} ${chat_id})${why}`);
+        const receive = (self?: string) => {
+          const message = parseEvent(event, (messageId, file, max) => this.download(messageId, file, max), self);
+          if (message) this.onMessage(message);
+          else dropped();
+        };
+        if (chat_type === "p2p") receive();
+        else void this.openId().then(receive).catch((error: Error) => dropped(`: ${error.message}`));
       },
     });
     void this.socket.start({ eventDispatcher });
@@ -96,6 +112,16 @@ export class FeishuPlatform implements Platform {
     // An open socket would keep the plugin process from ending.
     this.socket?.close({ force: true });
     this.socket = null;
+  }
+
+  /** The bot's own `open_id`, which tells its mentions; asked for once. */
+  private openId() {
+    this.self ??= call(async () => {
+      const { code, msg, bot } = await this.client.request<{ code?: number; msg?: string; bot?: { open_id: string } }>({ method: "GET", url: "/open-apis/bot/v3/info" });
+      return { code, msg, data: bot };
+    }).then((bot) => bot.open_id);
+    this.self.catch(() => (this.self = null));
+    return this.self;
   }
 
   async post(channel: string, markdown: string, threadId?: string) {
@@ -162,7 +188,8 @@ export class FeishuPlatform implements Platform {
   }
 
   async earlier(_channel: string, rootId: string, beforeId: string) {
-    const thread = (await this.get(rootId))?.thread_id;
+    const root = await this.get(rootId);
+    const thread = root?.thread_id;
     if (!thread) return [];
     const items: Item[] = [];
     let page_token: string | undefined;
@@ -172,7 +199,11 @@ export class FeishuPlatform implements Platform {
         this.client.im.message.list({
           params: { container_id_type: "thread", container_id: thread, sort_type: "ByCreateTimeAsc", page_size: 50, page_token, card_msg_content_type: "user_card_content" },
         }),
-      );
+      ).catch((error: FeishuError) => {
+        // In a group: only the thread's first message can be read.
+        if (error.code !== NO_PERMISSION) throw error;
+        return { items: [root], has_more: false, page_token: undefined };
+      });
       for (const item of res.items ?? []) {
         if (item.message_id === beforeId) return items.map((m) => this.read(m));
         items.push(item);
@@ -189,9 +220,9 @@ export class FeishuPlatform implements Platform {
     return this.read(item);
   }
 
-  /** Group messages are dropped so far, so nothing asks for a name. */
   async channelName(channel: string) {
-    return channel;
+    const chat = await call(() => this.client.im.chat.get({ path: { chat_id: channel } })).catch(() => null);
+    return chat?.name || channel;
   }
 
   /** `user_card_content`: the bot's own replies are cards, and only this returns their Markdown. */

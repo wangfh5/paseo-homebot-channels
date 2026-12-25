@@ -156,7 +156,7 @@ test("Feishu failures become one line without the request, which carries the app
   assert.equal(setupError({ code: "server_error", description: "try later" }), "try later");
 });
 
-const parseEvent = (event: MessageEvent) => parseFeishu(event, async (id, { key }, max) => ({ bytes: Buffer.from(`${id} ${key} ${max}`) }));
+const parseEvent = (event: MessageEvent, self?: string) => parseFeishu(event, async (id, { key }, max) => ({ bytes: Buffer.from(`${id} ${key} ${max}`) }), self);
 const feishuEvent = (message: Partial<MessageEvent["message"]>, sender: Partial<MessageEvent["sender"]> = {}): MessageEvent => ({
   sender: { sender_type: "user", sender_id: { open_id: "ou_me" }, ...sender },
   message: { message_id: "om_1", create_time: "1700000000123", chat_id: "oc_1", chat_type: "p2p", message_type: "text", content: '{"text":"hi"}', ...message },
@@ -194,6 +194,29 @@ test("pictures are told by their bytes coming in, by their name going out", () =
   const start = (s: string) => pictureType(Buffer.from(s, "latin1"));
   assert.deepEqual(["\x89PNG\r\n", "\xff\xd8\xff\xe0", "GIF89a", "RIFF\n\0\x01\x02WEBPVP8 ", "RIFF1234WAVE", "%PDF-1.7", ""].map(start), ["image/png", "image/jpeg", "image/gif", "image/webp", undefined, undefined, undefined]);
   assert.deepEqual(["/a/b.PNG", "b.jpeg", "b.heic", "b.svg", "png", "b.png.zip"].map(isPicture), [true, true, true, false, false, false]);
+});
+
+test("Feishu groups: only messages that mention the bot, without that mention", () => {
+  const bot = { key: "@_user_1", name: "Bot", id: { open_id: "ou_bot" } };
+  const ann = { key: "@_user_2", name: "Bot2", id: { open_id: "ou_ann" } };
+  const group = (content: object, mentions?: object[], more: object = {}) =>
+    parseEvent(feishuEvent({ chat_type: "group", content: JSON.stringify(content), mentions, ...more } as never), "ou_bot");
+  const top = group({ text: "@_user_1 ask @_user_2" }, [bot, ann])!;
+  assert.deepEqual([top.dm, top.mentioned, top.text, top.threadId, top.unsupported], [false, true, "ask @Bot2", undefined, false]);
+  assert.equal(group({ text: "hi" }), null);
+  assert.equal(group({ text: "@_user_2 hi" }, [ann]), null);
+  assert.equal(group({ text: "@_all hi" }, [{ key: "@_all", name: "all", id: { open_id: "" } }]), null);
+  assert.equal(parseEvent(feishuEvent({ chat_type: "group", mentions: [bot] })), null);
+  assert.equal(group({ text: "@_user_1 more" }, [bot], { thread_id: "omt_1", root_id: "om_0", parent_id: "om_0" })!.threadId, "om_0");
+  // The first message of a topic group's thread has a thread, but no root.
+  assert.equal(group({ text: "@_user_1 new" }, [bot], { thread_id: "omt_1" })!.threadId, "om_1");
+  const alone = group({ text: "@_user_1" }, [bot], { root_id: "om_0", parent_id: "om_0" })!;
+  assert.deepEqual([alone.text, alone.quoteId, alone.unsupported], ["", "om_0", false]);
+  const post = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "text", text: " see" }], [{ tag: "md", text: '- <at user_id="ou_bot">Bot</at> <at user_id="ou_ann"></at>' }]] };
+  assert.equal(group(post, [bot, ann], { message_type: "post" })!.text, "see\n-  @Bot2");
+  const picture = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "img", image_key: "k" }]] };
+  const pictured = group(picture, [bot], { message_type: "post" })!;
+  assert.deepEqual([pictured.text, pictured.unsupported, pictured.files.length], ["[image]", false, 1]);
 });
 
 test("Feishu message text: mentions, rich text, placeholders, cards", () => {

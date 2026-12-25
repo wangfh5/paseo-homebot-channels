@@ -54,7 +54,12 @@ async function until(what, fn, ms = 90_000) {
   }
 }
 const results = [];
+// IT_PART=1 or 2 runs half of the checks, so that both halves can run at once; the setup is in both.
+const SETUP = /^I[0-3] /;
+const PART_2 = /^I(16|17|18|19|20|23) /;
+const { IT_PART } = process.env;
 async function check(name, fn) {
+  if (IT_PART && !SETUP.test(name) && PART_2.test(name) !== (IT_PART === "2")) return;
   const t = Date.now();
   try {
     await fn();
