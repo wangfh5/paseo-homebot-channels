@@ -498,6 +498,36 @@ try {
     });
   });
 
+  await check("F21 setup: a new app by QR code; an existing one unless another bot or program is on it, which the card also reports later", async () => {
+    const { botId } = await rpc("homebot", "bot.create", { name: "IT Second", parent: `${ROOT}/bots` });
+    const card = async () => (await rpc("homebot-channels", "feishu.bots")).find((b) => b.botId === botId);
+    const scan = async (existing, client_id) => {
+      const since = Date.now();
+      feishu.scan = null;
+      await rpc("homebot-channels", "feishu.connect", { botId, existing });
+      const { url } = await until("the QR code", async () => (await card()).setup?.code, 10_000);
+      const asked = new URL(url).searchParams;
+      assert(asked.get("createOnly") === (existing ? null : "true") && asked.get("name") === (existing ? null : "IT Second") && asked.get("addons"), url);
+      feishu.scan = { client_id, client_secret: APP_SECRET, user_info: { open_id: OWNER, tenant_brand: "feishu" } };
+      await until("the setup's end", async () => !(await card()).setup, 20_000);
+      return { ...(await card()), posts: feishu.posts(since).map((p) => p.text) };
+    };
+    const refused = async (client_id, why) => {
+      const { settings, error, posts } = await scan(true, client_id);
+      assert(!settings && why.test(error) && !posts.length, JSON.stringify([settings, error, posts]));
+    };
+    await refused(APP_ID, /already connected to IT Bot/);
+    await refused("cli_second", /Another program or computer is connected/);
+    for (const existing of [false, true]) {
+      feishu.online = existing ? 0 : 1;
+      const { settings, error, posts } = await scan(existing, "cli_second");
+      assert(settings?.appId === "cli_second" && !error && posts.length === 1 && /You are its owner/.test(posts[0]), JSON.stringify([settings, error, posts]));
+      feishu.online = 2;
+      if (existing) await until("the warning", async () => /Another program/.test((await card()).status.warning), 45_000);
+      await rpc("homebot-channels", "feishu.disconnect", { botId });
+      await until("the second bot off", () => feishu.sockets.size === 1, 10_000);
+    }
+  });
   await check("F16 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");

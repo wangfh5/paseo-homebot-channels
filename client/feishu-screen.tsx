@@ -78,6 +78,7 @@ function BotCard({ bot, refresh, colors }: { bot: FeishuBot; refresh: () => Prom
     <SettingsSection title={bot.name}>
       <SettingsCard>
         <SettingsRow label={statusLine(bot)} hint={bot.status.detail} />
+        {bot.status.warning ? <Note colors={colors} tone="warning">{bot.status.warning}</Note> : null}
         {bot.settings ? <Manage {...props} settings={bot.settings} /> : bot.setup ? <Scan {...props} setup={bot.setup} /> : <Connect {...props} />}
         {shown ? <Note colors={colors} tone="danger">{shown}</Note> : null}
       </SettingsCard>

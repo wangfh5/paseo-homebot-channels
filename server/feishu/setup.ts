@@ -4,7 +4,7 @@ import { type LiveBot, liveBots } from "../bots";
 import { type PaseoApi, callSelf } from "../handle";
 import { feishuConfig, feishuStatus, log } from "../router";
 import { welcome } from "../text";
-import { clientOptions, lark, plainError, setupError } from "./api";
+import { clientOptions, connectionCount, lark, plainError, setupError } from "./api";
 import { send } from "./platform";
 
 // Connecting a bot by QR code, and the other actions of its Feishu card. The settings hold the app secret, so they
@@ -166,6 +166,10 @@ async function connect(paseo: PaseoApi, bot: LiveBot, setup: Setup) {
   // Two bots on one app would each get only some of its messages.
   const other = (await liveBots(paseo)).find((b) => feishuConfig(b.botId)?.appId === cfg.appId);
   if (other) throw new Error(`That app is already connected to ${other.name}. Choose another one, or get a new one.`);
+  if (existing) {
+    const online = await connectionCount(new (lark().Client)(clientOptions(cfg))).catch((error) => (log("connections not counted:", String(error)), 0));
+    if (online) throw new Error("Another program or computer is connected to that app right now. Stop it there and try again, or choose another app.");
+  }
   await save(bot.botId, () => cfg).catch((error) => {
     throw new Error(`The app could not be saved: ${plainError(error)}. ${retry}`);
   });

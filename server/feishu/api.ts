@@ -15,7 +15,7 @@ export function lark() {
     sdk.defaultHttpInstance.defaults.timeout = 30_000;
     // Test only: a fake Feishu's address, which production daemons never set. Not a `domain`: the SDK takes its port for a path parameter.
     const fake = process.env.HOMEBOT_CHANNELS_FEISHU_API;
-    if (fake) sdk.defaultHttpInstance.interceptors.request.use((req) => ({ ...req, url: req.url?.replace("https://open.feishu.cn", fake) }) as typeof req);
+    if (fake) sdk.defaultHttpInstance.interceptors.request.use((req) => ({ ...req, url: req.url?.replace(/^https:\/\/(open|accounts)\.feishu\.cn/, fake) }) as typeof req);
   }
   return sdk;
 }
@@ -50,6 +50,10 @@ export function plainError(error: unknown): string {
   const data = refusal(error);
   return data?.msg ? `${data.msg} (${data.code})` : e?.description || e?.message || "unknown error";
 }
+
+/** How many long connections an app has right now, on any computer and from any program. Needs no permission. */
+export const connectionCount = async (client: Lark.Client) =>
+  (await call<{ online_instance_cnt: number }>(() => client.request({ method: "GET", url: "/open-apis/event/v1/connection" }))).online_instance_cnt;
 
 /** Why `registerApp` failed. */
 export function setupError(error: unknown) {

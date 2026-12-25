@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
 import { chunk, size } from "../text";
-import { FeishuError, call, clientOptions, lark } from "./api";
+import { FeishuError, call, clientOptions, connectionCount, lark } from "./api";
 import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType, resources } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
@@ -14,6 +14,8 @@ const MAX_CARD = 9000;
 
 /** In MB. Feishu's documents say 30, but its API answers files above about 26 with "Internal Error". */
 const MAX_UPLOAD = 25;
+const SPLIT_WARNING = "Another program or computer is connected to this Feishu app too, so each gets only some of your messages. Stop it there, or connect this bot to an app of its own.";
+const COUNT_EVERY_MS = 30_000;
 /** The group does not support threads. */
 const NO_THREADS = 230071;
 /** Among others, reading group messages that do not mention the bot: that takes `im:message.group_msg`, which the app does not ask for. */
@@ -58,6 +60,8 @@ export class FeishuPlatform implements Platform {
   private socket: WSClient | null = null;
   private failure: string | null = null;
   private self: Promise<string> | null = null;
+  private warning: string | undefined;
+  private countedAt = 0;
 
   constructor(
     public cfg: BotFeishu,
@@ -74,7 +78,20 @@ export class FeishuPlatform implements Platform {
   get status(): ConnectorStatus {
     if (this.failure) return { state: "error", detail: this.failure };
     if (!this.socket) return { state: "off" };
-    return { state: this.socket.getConnectionStatus().state === "connected" ? "on" : "connecting" };
+    return this.socket.getConnectionStatus().state === "connected" ? { state: "on", warning: this.warning } : { state: "connecting" };
+  }
+
+  /**
+   * Looks for another program on the same app, at most every 30 s. Only while the card is open, which asks again and
+   * again: Feishu limits API calls per month. After this computer slept, its own old connection counts for a minute.
+   */
+  checkConnections() {
+    if (this.status.state !== "on" || Date.now() - this.countedAt < COUNT_EVERY_MS) return;
+    this.countedAt = Date.now();
+    connectionCount(this.client).then(
+      (count) => (this.warning = count > 1 ? SPLIT_WARNING : undefined),
+      (error) => console.log("[channels:feishu] connections not counted:", String(error)),
+    );
   }
 
   start() {

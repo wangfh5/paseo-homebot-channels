@@ -34,6 +34,10 @@ export async function startFakeFeishu() {
     /** Events the plugin acknowledged, by message ID, with the milliseconds it took. */
     acks: new Map(),
     sockets: new Set(),
+    /** What the connection count says. */
+    online: 1,
+    /** The app and owner that a scanned QR code gives; null until it is scanned. */
+    scan: null,
   };
   const store = (m) => {
     const id = `om_${String(++seq).padStart(6, "0")}`;
@@ -54,7 +58,8 @@ export async function startFakeFeishu() {
       const at = part.indexOf("\r\n\r\n");
       return [/name="([^"]*)"/.exec(part.slice(0, at))[1], Buffer.from(part.slice(at + 4, -2), "latin1")];
     }));
-    const body = raw.length && !form ? JSON.parse(raw.toString()) : {};
+    const urlencoded = /urlencoded/.test(req.headers["content-type"]);
+    const body = urlencoded ? Object.fromEntries(new URLSearchParams(raw.toString())) : raw.length && !form ? JSON.parse(raw.toString()) : {};
     const url = new URL(req.url, "http://fake");
     const path = url.pathname.replace("/open-apis/", "");
     const send = (data, status = 200) => {
@@ -63,6 +68,10 @@ export async function startFakeFeishu() {
     };
     const ok = (data = {}) => send({ code: 0, msg: "success", data });
     const refuse = (code, msg) => send({ code, msg }, 400);
+    if (path === "/oauth/v1/app/registration") {
+      if (body.action === "begin") return send({ device_code: "d1", verification_uri_complete: "https://open.feishu.cn/page/launcher?user_code=U1", expires_in: 600, interval: 0.2 });
+      return fake.scan ? send(fake.scan) : send({ error: "authorization_pending" }, 400);
+    }
     if (path === "auth/v3/tenant_access_token/internal") return send({ code: 0, msg: "ok", tenant_access_token: "t-fake", expire: 7200 });
     if (path === "/callback/ws/endpoint") {
       if (body.AppSecret !== APP_SECRET) return send({ code: 10014, msg: "app secret invalid", data: {} });
@@ -78,6 +87,7 @@ export async function startFakeFeishu() {
       fake.files.set(key, { kind, bytes, name: form.get("file_name")?.toString() });
       return ok({ [`${kind}_key`]: key });
     }
+    if (path === "event/v1/connection") return ok({ online_instance_cnt: fake.online });
     if (path === "bot/v3/info") return send({ code: 0, msg: "ok", bot: { open_id: BOT, app_name: "IT Bot" } });
     if (path.startsWith("im/v1/chats/")) return path.endsWith(GROUP) ? ok({ name: "Lab" }) : refuse(232011, "Operator can NOT be out of the chat.");
     const [, , , id, what, reactionId] = path.split("/");
