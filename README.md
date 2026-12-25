@@ -56,6 +56,8 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
 3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner; messages from anyone else are dropped.
 
+To connect an app you already have, for example after **Disconnect**, press **Use existing app** instead and choose it after scanning; Feishu shows which permissions it adds. Do not take an app that another program or computer uses. If the bot sends its first message but never answers yours, open the app in Feishu's developer console and set *Events & Callbacks* to receive events through a long connection.
+
 - DM the bot: a separate "[Feishu] DM" chat in the bot's workspace answers. Reply **in a thread** under any message for a "[Feishu] DM thread" chat of its own that starts with that thread.
 - A plain (quote) reply stays in the DM's chat and brings the quoted message along, so "tell me more about number 3" works under a list.
 - In a group, add the bot, then @mention it: it answers in a thread under your message, from a "[Feishu] #group name" chat of that thread's own. @mention it **every time**, also inside the thread; without that Feishu does not pass the message on. @mention it in a thread someone else started and it answers there.
@@ -67,7 +69,7 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 - The bot can send pictures (up to 10 MB) and other files (up to 25 MB), and post extra messages, with its `feishu_send` tool.
 
 - Do not connect the same app anywhere else, such as on another computer or in another program: Feishu gives each message to only one of an app's connections, at random.
-- **Disconnect** deletes the credentials from this computer. The app stays in Feishu until you delete it in the developer console; connecting again creates a new one.
+- **Disconnect** deletes the credentials from this computer. The app stays in Feishu until you delete it in the developer console, and you can connect it again.
 - Lark (larksuite.com) accounts should work the same way but are untested.
 
 ## Schedules

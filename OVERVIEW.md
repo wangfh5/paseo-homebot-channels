@@ -23,7 +23,7 @@ Homebot Channels connects Slack and Feishu to native Paseo side chats. Each bot 
 
 You can talk to a bot in its Feishu DM and @mention it in groups, and send files and pictures both ways. It works as on Slack, except for the following.
 
-- Each bot gets its own Feishu app, created by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
+- Each bot gets its own Feishu app, created (or chosen, if you have one) by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
 - DMs, threads in the DM, `stop`, `!new`, `!compact`, While busy, "⏸ Waiting for approval", worker results and the idle archive work as on Slack, in chats titled "[Feishu] DM - …" and "[Feishu] DM thread - …".
 - A quote reply stays in the DM's chat and brings the quoted message along; only a reply in a thread opens a chat of its own.
 - **Groups**: when the owner @mentions the bot, it answers in a thread under that message, from a chat titled "[Feishu] #group name - …". Each further message needs an @mention too, also inside the thread, because Feishu passes on nothing else. Of what others wrote, the bot gets at most the message you reply to or the first message of a thread; reading more takes a sensitive permission that the plugin does not ask for.

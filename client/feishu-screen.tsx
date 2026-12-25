@@ -78,7 +78,7 @@ function BotCard({ bot, refresh, colors }: { bot: FeishuBot; refresh: () => Prom
     <SettingsSection title={bot.name}>
       <SettingsCard>
         <SettingsRow label={statusLine(bot)} hint={bot.status.detail} />
-        {bot.settings ? <Manage {...props} settings={bot.settings} /> : bot.setup ? <Scan {...props} code={bot.setup.code} /> : <Connect {...props} />}
+        {bot.settings ? <Manage {...props} settings={bot.settings} /> : bot.setup ? <Scan {...props} setup={bot.setup} /> : <Connect {...props} />}
         {shown ? <Note colors={colors} tone="danger">{shown}</Note> : null}
       </SettingsCard>
     </SettingsSection>
@@ -91,20 +91,27 @@ function Connect({ bot, busy, run, colors }: StepProps) {
     <>
       <SettingsAction label="Connect to Feishu" hint="Scan a QR code with Feishu on your phone" actionLabel="Get QR code" disabled={busy} onPress={run(() => connect({ botId: bot.botId }))} />
       <Note colors={colors}>{`This creates a new Feishu app for ${bot.name}, already set up. Whoever scans the code becomes the bot's owner.`}</Note>
+      <SettingsAction
+        label="Already have a Feishu app for this bot?"
+        hint="Choose it after scanning. Do not take one that another program or computer uses: messages would get lost."
+        actionLabel="Use existing app"
+        disabled={busy}
+        onPress={run(() => connect({ botId: bot.botId, existing: true }))}
+      />
     </>
   );
 }
 
-function Scan({ bot, busy, run, colors, code }: StepProps & { code: NonNullable<FeishuBot["setup"]>["code"] }) {
+function Scan({ bot, busy, run, colors, setup: { code, existing } }: StepProps & { setup: NonNullable<FeishuBot["setup"]> }) {
   const cancel = useRpc(feishuCancelRpc);
   const left = code?.expiresInSeconds ?? 0;
   return (
     <>
       {code ? (
         <>
-          <Note colors={colors}>Scan this with Feishu on your phone and confirm the new app. The bot then sends you a message.</Note>
+          <Note colors={colors}>{`Scan this with Feishu on your phone and ${existing ? "choose your app" : "confirm the new app"}. The bot then sends you a message.`}</Note>
           <View style={{ paddingHorizontal: 16, paddingVertical: 6, gap: 10, alignItems: "flex-start" }}>
-            <Image source={{ uri: code.qr }} style={{ width: 264, height: 264, borderRadius: 8 }} accessibilityLabel="QR code that creates the Feishu app" />
+            <Image source={{ uri: code.qr }} style={{ width: 264, height: 264, borderRadius: 8 }} accessibilityLabel="QR code that connects the Feishu app" />
             <ExternalLink href={code.url}>Or open this link, for example on the phone itself</ExternalLink>
           </View>
         </>
@@ -134,7 +141,7 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
       <SettingsAction label="Message the owner from the bot" actionLabel="Send test message" disabled={busy || bot.status.state !== "on"} onPress={run(() => test({ botId }))} />
       <SettingsAction
         label="Delete the app's credentials from this host"
-        hint="The app itself stays in Feishu. Connecting again creates a new one."
+        hint="The app itself stays in Feishu, and you can connect it again."
         actionLabel="Disconnect"
         disabled={busy}
         onPress={run(() => disconnect({ botId }))}

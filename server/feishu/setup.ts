@@ -23,6 +23,8 @@ const SCOPES = [
 
 interface Setup {
   abort: AbortController;
+  /** The owner chooses an app they have instead of creating one. */
+  existing: boolean;
   /** From when Feishu hands it out until it is scanned. */
   code?: { url: string; qr: string; expiresAt: number };
 }
@@ -42,7 +44,7 @@ export async function botsOf(paseo: PaseoApi): Promise<FeishuBot[]> {
       name,
       status: feishuStatus(botId),
       settings: cfg ? { enabled: cfg.enabled, activeTurnBehavior: cfg.activeTurnBehavior, appId: cfg.appId, brand: cfg.brand } : null,
-      setup: setup ? { code: code && { url: code.url, qr: code.qr, expiresInSeconds: Math.max(0, Math.round((code.expiresAt - Date.now()) / 1000)) } } : null,
+      setup: setup ? { existing: setup.existing, code: code && { url: code.url, qr: code.qr, expiresInSeconds: Math.max(0, Math.round((code.expiresAt - Date.now()) / 1000)) } } : null,
       error: errors.get(botId),
     };
   });
@@ -101,15 +103,15 @@ export async function testMessage(botId: string) {
 // --- setup
 
 /** Returns at once; the card follows the setup through `botsOf`. */
-export async function startSetup(paseo: PaseoApi, botId: string) {
+export async function startSetup(paseo: PaseoApi, botId: string, existing: boolean) {
   const bot = (await liveBots(paseo)).find((b) => b.botId === botId);
   if (!bot) throw new Error("This bot is not live on this host");
   // Already started, perhaps in another window: that one's code shows here too.
   if (setups.has(botId)) return OK;
-  const setup: Setup = { abort: new AbortController() };
+  const setup: Setup = { abort: new AbortController(), existing };
   setups.set(botId, setup);
   errors.delete(botId);
-  void connect(bot, setup)
+  void connect(paseo, bot, setup)
     .catch((error) => {
       if (setup.abort.signal.aborted) return;
       errors.set(botId, setupError(error));
@@ -129,15 +131,16 @@ export function stopSetups() {
   for (const botId of [...setups.keys()]) cancelSetup(botId);
 }
 
-async function connect(bot: LiveBot, setup: Setup) {
-  const { signal } = setup.abort;
+async function connect(paseo: PaseoApi, bot: LiveBot, setup: Setup) {
+  const { existing, abort: { signal } } = setup;
   // Before an app is created: that the settings can be written, and that there is nothing to overwrite.
   if ((await readSettings()).values.bots[bot.botId]) throw new Error("This bot is already connected");
   if (signal.aborted) return;
   const app = await lark().registerApp({
-    createOnly: true,
+    // Without it, Feishu's page offers the owner's apps too, and shows what the chosen one gets added.
+    createOnly: !existing,
     signal,
-    appPreset: { name: bot.name, desc: `${bot.name}, a Homebot bot on Paseo` },
+    ...(existing ? {} : { appPreset: { name: bot.name, desc: `${bot.name}, a Homebot bot on Paseo` } }),
     addons: { scopes: { tenant: SCOPES }, events: { items: { tenant: ["im.message.receive_v1"] } } },
     onQRCodeReady: ({ url, expireIn }) => {
       const expiresAt = Date.now() + expireIn * 1000;
@@ -149,7 +152,9 @@ async function connect(bot: LiveBot, setup: Setup) {
   });
   setup.code = undefined;
   const ownerUserId = app.user_info?.open_id;
-  if (!ownerUserId) throw new Error(`Feishu created the app ${app.client_id} but did not say who scanned the code, so the bot would have no owner. Nothing was saved: delete that app in Feishu's developer console and try again.`);
+  // Never tell the owner to delete an app that may be in use elsewhere.
+  const retry = existing ? "Try again." : `Delete the new app ${app.client_id} in Feishu's developer console and try again.`;
+  if (!ownerUserId) throw new Error(`Feishu did not say who scanned the code, so the bot would have no owner. Nothing was saved. ${retry}`);
   const cfg: BotFeishu = {
     enabled: true,
     activeTurnBehavior: "steer",
@@ -158,8 +163,11 @@ async function connect(bot: LiveBot, setup: Setup) {
     brand: app.user_info?.tenant_brand ?? "feishu",
     ownerUserId,
   };
+  // Two bots on one app would each get only some of its messages.
+  const other = (await liveBots(paseo)).find((b) => feishuConfig(b.botId)?.appId === cfg.appId);
+  if (other) throw new Error(`That app is already connected to ${other.name}. Choose another one, or get a new one.`);
   await save(bot.botId, () => cfg).catch((error) => {
-    throw new Error(`Feishu created the app ${cfg.appId}, but it could not be saved (${plainError(error)}). Delete that app in Feishu's developer console and try again.`);
+    throw new Error(`The app could not be saved: ${plainError(error)}. ${retry}`);
   });
   await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome("Feishu", bot.name)}`).catch((error) => {
     throw new Error(`Connected, but the first message to you failed. Try "Send test message". ${plainError(error)}`);

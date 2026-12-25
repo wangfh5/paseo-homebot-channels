@@ -36,7 +36,7 @@ export type SlackSettings = z.output<typeof slackSettings.schema>;
 export type BotSlack = z.output<typeof botSlackSchema>;
 
 /**
- * One Feishu app per bot, keyed by the homebot botId; created by scanning a QR code, so no field is ever typed.
+ * One Feishu app per bot, keyed by the homebot botId; created or chosen by scanning a QR code, so no field is ever typed.
  * Only the server reads and writes these settings: the app secret must not travel in an RPC result to the client.
  */
 export const botFeishuSchema = z.object({
@@ -132,7 +132,7 @@ export const feishuBotsRpc = defineRpc({
       /** Null when not connected. */
       settings: botFeishuSchema.pick({ enabled: true, activeTurnBehavior: true, appId: true, brand: true }).nullable(),
       /** A connection being set up; `code` is missing before the QR code arrives and after it was scanned. */
-      setup: z.object({ code: z.object({ url: z.string(), qr: z.string(), expiresInSeconds: z.number() }).optional() }).nullable(),
+      setup: z.object({ existing: z.boolean(), code: z.object({ url: z.string(), qr: z.string(), expiresInSeconds: z.number() }).optional() }).nullable(),
       error: z.string().optional(),
     }),
   ),
@@ -142,8 +142,8 @@ export type FeishuBot = z.output<typeof feishuBotsRpc.output>[number];
 const botInput = z.object({ botId: z.string() });
 const ok = z.object({ ok: z.boolean() });
 
-/** Starts creating the bot's app; the QR code, and what became of it, show up in `feishu.bots`. */
-export const feishuConnectRpc = defineRpc({ name: "feishu.connect", input: botInput, output: ok });
+/** Starts creating the bot's app, or choosing an `existing` one; the QR code, and what became of it, show up in `feishu.bots`. */
+export const feishuConnectRpc = defineRpc({ name: "feishu.connect", input: botInput.extend({ existing: z.boolean().default(false) }), output: ok });
 export const feishuCancelRpc = defineRpc({ name: "feishu.cancel", input: botInput, output: ok });
 export const feishuUpdateRpc = defineRpc({
   name: "feishu.update",

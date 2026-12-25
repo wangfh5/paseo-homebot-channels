@@ -51,7 +51,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(iconRpc, async ({ botId }, { paseo }) => (capture(paseo), { svg: await botIcon(paseo, botId) }));
   server.handle(testMessageRpc, async ({ botId }, { paseo }) => (capture(paseo), testMessage(botId)));
   server.handle(feishuBotsRpc, async (_input, { paseo }) => (capture(paseo), botsOf(paseo)));
-  server.handle(feishuConnectRpc, async ({ botId }, { paseo }) => (capture(paseo), startSetup(paseo, botId)));
+  server.handle(feishuConnectRpc, async ({ botId, existing }, { paseo }) => (capture(paseo), startSetup(paseo, botId, existing)));
   server.handle(feishuCancelRpc, ({ botId }) => cancelSetup(botId));
   server.handle(feishuUpdateRpc, ({ botId, ...change }) => update(botId, change));
   server.handle(feishuDisconnectRpc, ({ botId }) => disconnect(botId));
