@@ -1,7 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { SCOPES } from "../../shared/manifest";
-import { appIdOf, chunk, neutralize } from "../text";
+import { chunk } from "../text";
+import { appIdOf, neutralize } from "./text";
 
 /** Test only: a fake Slack's Web API base. Production daemons never set it. */
 const base = () => process.env.HOMEBOT_CHANNELS_SLACK_API || "https://slack.com/api";

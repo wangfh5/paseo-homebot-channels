@@ -202,15 +202,21 @@ Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.
 
 ## 8. Files
 
+Routing, session commands, idle archiving and replies do not call Slack: they go through `Platform` (`server/platform.ts`), one object per connected bot. It holds the connection and its settings, hands over messages people wrote, already as plain text (§4.1 steps 1–3), and posts, sets status reactions, reads a thread, names a channel, uploads, parses a schedule prompt's target line and explains a refused post. Its `source` ("slack") goes into frames, labels, message IDs and the inbox folder; its `name` ("Slack") into titles and texts. `SlackPlatform` is the only implementation, and `sync` in `server/router.ts` creates it directly; there is no registry.
+
 | File | Content |
 | --- | --- |
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
-| `server/router.ts` | connectors, owner gate, routing, session commands, files in, sending to chats |
-| `server/replies.ts` | which turns post and where, scheduled delivery, worker results, ⏸ lines, `slack_send` |
+| `server/router.ts` | connectors, owner gate, routing, session commands, files in, sending to chats; Slack's settings and RPCs |
+| `server/replies.ts` | which turns post and where, scheduled delivery, worker results, ⏸ lines; the destination and file checks of `slack_send` |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
 | `server/bots.ts` | homebot's data, side-chat lookup/creation/idle archive, turns and worker notices |
-| `server/text.ts` | pure helpers: normalize, frame, thread history, `Slack:` parser, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
+| `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured, or a self-connection |
 | `server/hooks.ts` | `agent.open.before` (note + tool), `turn.after`, `permission.before`, workspace changes |
+| `server/slack/platform.ts` | `SlackPlatform`, the one `Platform`: which events are messages, and Slack's side of each operation |
+| `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send` |
+| `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API (post, reactions, replies, info, download, upload, Verify); Socket Mode |
 | `shared/contract.ts`, `shared/manifest.ts` | settings and RPCs; manifest and scopes |
 | `client/slack-screen.tsx` | the settings screen and the Explorer tab |

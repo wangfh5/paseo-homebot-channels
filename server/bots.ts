@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PaseoApi } from "./handle";
 
-// Views of homebot's data (bot workspaces, turns) and the Slack chats in a bot's workspace.
+// Views of homebot's data (bot workspaces, turns) and the side chats in a bot's workspace.
 
 export interface HomebotMeta {
   botId: string;
@@ -77,12 +77,12 @@ export async function botIcon(paseo: PaseoApi, botId: string) {
   }
 }
 
-// --- Slack chats, bound by a label: one per channel thread, and one for the DM (apart from the main chat)
+// --- side chats, bound by a label: one per channel thread, and one for the DM (apart from the main chat)
 
 export const THREAD_LABEL = "homebot-channels.thread";
 /**
- * Agent metadata homebot's Bots row reads: true while the chat's last reply reached the owner in Slack, so its
- * unread finish in Paseo is not news; false after a reply that stayed in Paseo.
+ * Agent metadata homebot's Bots row reads: true while the chat's last reply reached the owner in their chat app, so
+ * its unread finish in Paseo is not news; false after a reply that stayed in Paseo.
  */
 const DELIVERED_KEY = "homebotDelivered";
 
@@ -108,7 +108,7 @@ export async function createSideChat(
   paseo: PaseoApi,
   bot: LiveBot,
   // No frame: an empty chat bound to the thread, for `!new` on a harness without /clear.
-  o: { key: string; title: string; frame?: string; messageId?: string; images?: { data: string; mimeType: string }[] },
+  o: { source: string; key: string; title: string; frame?: string; messageId?: string; images?: { data: string; mimeType: string }[] },
 ) {
   const main = marker(bot.home).main ?? {};
   const provider = typeof main.provider === "string" && main.provider ? main.provider : "claude";
@@ -125,7 +125,7 @@ export async function createSideChat(
   const agent = await paseo.workspaces.ref(bot.workspaceId).agents.create({
     config: { provider: `${provider}/${model}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) },
     title: o.title,
-    labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: "slack" },
+    labels: { [THREAD_LABEL]: o.key, [SOURCE_LABEL]: o.source },
     ...(o.frame ? { prompt: o.frame, clientMessageId: o.messageId } : {}),
     ...(o.images?.length ? { images: o.images } : {}),
   });
@@ -142,13 +142,13 @@ export function channelArchiveMs(home: string, fallbackMs: number): number | nul
 }
 
 /**
- * Archives Slack side chats untouched for longer than their bot's `channels.archiveAfterHours` (falling back to
- * `defaultIdleMs`, or `overrideMs` in tests), oldest first. Not running includes "closed": Paseo closes an idle
+ * Archives one platform's side chats untouched for longer than their bot's `channels.archiveAfterHours` (falling
+ * back to `defaultIdleMs`, or `overrideMs` in tests), oldest first. Not running includes "closed": Paseo closes an idle
  * runtime after an hour and every agent at a daemon stop. History still finds them; a reply unarchives.
  */
-export async function archiveIdle(paseo: PaseoApi, defaultIdleMs: number, overrideMs?: number) {
+export async function archiveIdle(paseo: PaseoApi, source: string, defaultIdleMs: number, overrideMs?: number) {
   const { entries } = await paseo.agents.list({
-    filter: { labels: { [SOURCE_LABEL]: "slack" }, statuses: ["idle", "closed", "error"] },
+    filter: { labels: { [SOURCE_LABEL]: source }, statuses: ["idle", "closed", "error"] },
     sort: [{ key: "updated_at", direction: "asc" }],
   });
   for (const { agent } of entries) {

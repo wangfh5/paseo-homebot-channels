@@ -4,19 +4,20 @@ import { join } from "node:path";
 import type { BotSlack, ConnectorStatus, SlackSettings } from "../shared/contract";
 import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
 import { type PaseoApi, currentHandle } from "./handle";
-import { type SlackMessage, channelName, download, finish, post, react, replies } from "./slack/api";
-import { SlackSocket } from "./slack/socket";
-import { type SessionCommand, lateness, normalize, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
+import type { IncomingMessage, Platform } from "./platform";
+import { SlackPlatform } from "./slack/platform";
+import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
 
-// Which connectors run, the owner gate, and routing: top-level DMs go to their own [Slack] DM chat (never the main
-// chat), each thread (in the DM or a channel) to its own side chat.
+// Which connectors run, the owner gate, and routing: top-level DMs go to their own DM chat (never the main chat),
+// each thread (in the DM or a channel) to its own side chat. The settings, `sync` and the RPCs are Slack's; from
+// "inbound" on, everything goes through `Platform`.
 
 export interface Running {
   bot: LiveBot;
-  cfg: BotSlack;
-  /** Restart the socket only when these change; the owner fields update in place. */
+  /** The connection, with its settings in `platform.cfg`. */
+  platform: Platform;
+  /** Restart the connection only when these change; the owner fields update in place. */
   cfgKey: string;
-  socket: SlackSocket;
   /** The latest DM while no owner is set, for "That's me". */
   claim: { userId: string; text: string } | null;
 }
@@ -32,12 +33,12 @@ export function setNotifications(n: PluginNotifications) {
 }
 
 const lastNotified = new Map<string, number>();
-/** At most one Paseo notification per bot and subject per hour (the SDK key dedupes for 60 s only). */
-export function notifyOnce(botId: string, subject: string, body: string) {
-  const key = `${botId}:${subject}`;
+/** At most one Paseo notification per connection and subject per hour (the SDK key dedupes for 60 s only). */
+export function notifyOnce(run: Running, subject: string, body: string) {
+  const key = `${run.platform.source}:${run.bot.botId}:${subject}`;
   if (Date.now() - (lastNotified.get(key) ?? 0) < 3_600_000) return;
   lastNotified.set(key, Date.now());
-  notifications?.send({ title: "Slack", body: body.slice(0, 200) }).catch((error) => log("notify failed:", String(error)));
+  notifications?.send({ title: run.platform.name, body: body.slice(0, 200) }).catch((error) => log("notify failed:", String(error)));
 }
 
 export function setSettings(next: SlackSettings | null) {
@@ -62,39 +63,39 @@ export function sync() {
     for (const [botId, run] of running) {
       const cfg = bots[botId];
       if (!cfg?.enabled || !live.has(botId) || keyOf(cfg) !== run.cfgKey) {
-        run.socket.stop();
+        run.platform.stop();
         running.delete(botId);
         log(`stopped Slack for ${botId}`);
       } else {
-        run.cfg = cfg;
+        run.platform.cfg = cfg;
         run.bot = live.get(botId)!;
       }
     }
     for (const [botId, bot] of live) {
       const cfg = bots[botId];
       if (!cfg?.enabled || running.has(botId)) continue;
-      const run = { bot, cfg, cfgKey: keyOf(cfg), claim: null } as Running;
-      run.socket = new SlackSocket(
-        cfg.appToken,
-        (payload) => inbound(run, payload),
-        (detail) => notifyOnce(botId, "fatal", `${bot.name}: ${detail}`),
+      const run = { bot, cfgKey: keyOf(cfg), claim: null } as Running;
+      run.platform = new SlackPlatform(
+        cfg,
+        (message) => inbound(run, message),
+        (detail) => notifyOnce(run, "fatal", `${bot.name}: ${detail}`),
       );
       running.set(botId, run);
-      run.socket.start();
+      run.platform.start();
       log(`started Slack for ${botId}`);
     }
   });
 }
 
 export function stopAll() {
-  for (const run of running.values()) run.socket.stop();
+  for (const run of running.values()) run.platform.stop();
   running.clear();
 }
 
 export async function botList(paseo: PaseoApi) {
   return (await liveBots(paseo)).map((b) => {
     const run = running.get(b.botId);
-    const status: ConnectorStatus = run?.socket.status ?? { state: "off" };
+    const status: ConnectorStatus = run?.platform.status ?? { state: "off" };
     return { botId: b.botId, name: b.name, slug: b.slug, status, claim: run?.claim ?? null };
   });
 }
@@ -111,16 +112,16 @@ function mustRun(botId: string) {
 /** "That's me": posts to the user, which opens the DM, and returns its channel for the settings. */
 export async function link(botId: string, userId: string) {
   const run = mustRun(botId);
-  const dmChannelId = await post(run.cfg.botToken, userId, `Linked. DM me anytime; I answer from a "[Slack] DM" chat in ${run.bot.name}'s workspace in Paseo, and a thread gets a chat of its own. Send !new to start over, !compact to shrink a long chat, stop to end a reply.`);
-  if (!dmChannelId.startsWith("D")) throw new Error(`Slack opened ${dmChannelId}, not a DM`);
+  const dmChannelId = await run.platform.openDm(userId, `Linked. DM me anytime; I answer from a "[Slack] DM" chat in ${run.bot.name}'s workspace in Paseo, and a thread gets a chat of its own. Send !new to start over, !compact to shrink a long chat, stop to end a reply.`);
   run.claim = null;
   return { dmChannelId };
 }
 
 export async function testMessage(botId: string) {
   const run = mustRun(botId);
-  if (!run.cfg.dmChannelId) throw new Error("No owner linked yet");
-  await post(run.cfg.botToken, run.cfg.dmChannelId, `Test message from ${run.bot.name} on Paseo.`);
+  const { dmChannelId } = run.platform.cfg;
+  if (!dmChannelId) throw new Error("No owner linked yet");
+  await run.platform.post(dmChannelId, `Test message from ${run.bot.name} on Paseo.`);
   return { ok: true };
 }
 
@@ -134,23 +135,18 @@ export function firstTime(set: Set<string>, key: string) {
   return true;
 }
 
-/** Slack retries un-acked events and rotation overlaps sockets: each message is handled once. */
+/** Platforms retry events, and rotation overlaps Slack's sockets: each message is handled once. */
 const seen = new Set<string>();
 
 const hinted = new Map<string, number>();
 /** Before an owner is linked, a DM gets one reply that says how to link, at most every 10 minutes per sender. */
-function hintUnlinked(run: Running, e: SlackEvent & { channel: string; user: string }) {
+function hintUnlinked(run: Running, e: IncomingMessage) {
   const key = `${run.bot.botId}:${e.user}`;
   if (Date.now() - (hinted.get(key) ?? 0) < 600_000) return;
   hinted.set(key, Date.now());
-  const text = `Not linked yet, so this message stays here. In Paseo, open ${run.bot.name}'s workspace › Bot tab › Slack…, then press "That's me" (or paste your member ID \`${e.user}\` there).`;
-  post(run.cfg.botToken, e.channel, text).catch((error) => log("link hint failed:", String(error)));
+  const text = `Not linked yet, so this message stays here. In Paseo, open ${run.bot.name}'s workspace › Bot tab › ${run.platform.name}…, then press "That's me" (or paste your member ID \`${e.user}\` there).`;
+  run.platform.post(e.channel, text).catch((error) => log("link hint failed:", String(error)));
 }
-
-type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type" | "user" | "text" | "ts" | "thread_ts" | "parent_user_id" | "bot_id" | "app_id" | "client_msg_id", string>> & {
-  files?: { name?: string; mimetype?: string; size?: number; url_private_download?: string }[];
-};
-type Message = SlackEvent & { channel: string; ts: string; user: string };
 
 /** Work under one key (a conversation, or "sync") runs in arrival order; different keys run in parallel. */
 const queues = new Map<string, Promise<unknown>>();
@@ -160,40 +156,30 @@ function inOrder(key: string, fn: () => Promise<void>) {
   void next.then(() => queues.get(key) === next && queues.delete(key));
 }
 
-/** The gate, in a fixed order before any download, agent call or reply. Only the owner passes. */
-function inbound(run: Running, payload: Record<string, unknown>) {
-  const e = payload.event as SlackEvent | undefined;
-  if (payload.api_app_id !== run.cfg.appId || e?.type !== "message") return;
-  if (e.bot_id || e.user === run.cfg.botUserId || (e.app_id && !e.client_msg_id)) return;
-  if (e.subtype && e.subtype !== "file_share" && e.subtype !== "thread_broadcast") return;
-  if (!e.user || !e.ts || !e.channel || !["im", "channel", "group"].includes(e.channel_type ?? "")) return;
-  const dm = e.channel_type === "im";
-  if (!run.cfg.ownerUserId) {
-    if (dm) {
-      run.claim = { userId: e.user, text: normalize(e.text ?? "", run.cfg.botUserId).slice(0, 40) };
-      hintUnlinked(run, { ...e, channel: e.channel, user: e.user });
+/** The owner gate, before any download, agent call or reply; the platform has dropped what no person wrote. */
+function inbound(run: Running, e: IncomingMessage) {
+  const { cfg, name } = run.platform;
+  if (!cfg.ownerUserId) {
+    if (e.dm) {
+      run.claim = { userId: e.user, text: e.text.slice(0, 40) };
+      hintUnlinked(run, e);
     }
     return;
   }
-  if (e.user !== run.cfg.ownerUserId) return log(`dropped a message from ${e.user}, who is not the owner`);
-  if (!firstTime(seen, `${run.bot.botId}:${e.channel}:${e.ts}`)) return log("duplicate Slack event ignored");
-  inOrder(`${run.bot.botId}:${e.channel}:${dm ? (e.thread_ts ?? "") : (e.thread_ts ?? e.ts)}`, () => deliver(run, e as Message));
+  if (e.user !== cfg.ownerUserId) return log(`dropped a message from ${e.user}, who is not the owner`);
+  if (!firstTime(seen, `${run.bot.botId}:${e.channel}:${e.ts}`)) return log(`duplicate ${name} event ignored`);
+  inOrder(`${run.bot.botId}:${e.channel}:${e.threadTs ?? (e.dm ? "" : e.ts)}`, () => deliver(run, e));
 }
 
-/** Who wrote a thread message: this bot ("bot"), the owner, another app, or a member ID. */
-const from = (run: Running, m: SlackMessage) =>
-  m.user === run.cfg.botUserId ? "bot" : m.bot_id ? `app ${m.bot_id}` : m.user === run.cfg.ownerUserId ? "owner" : (m.user ?? "someone");
-const asText = (run: Running, m: SlackMessage) =>
-  [normalize(m.text ?? "", run.cfg.botUserId), ...(m.files ?? []).map((f) => `[file: ${f.name ?? "unnamed"}]`)].filter(Boolean).join(" ");
-
-async function deliver(run: Running, e: Message) {
+async function deliver(run: Running, e: IncomingMessage) {
   const paseo = currentHandle();
   if (!paseo) return log("no Paseo connection yet; message dropped");
-  const { botToken, botUserId, teamId } = run.cfg;
-  const dm = e.channel_type === "im";
-  const rootTs = e.thread_ts ?? e.ts;
+  const { platform } = run;
+  const { source, name } = platform;
+  const { teamId } = platform.cfg;
+  const { dm, mentioned, text } = e;
+  const rootTs = e.threadTs ?? e.ts;
   const inThread = rootTs !== e.ts;
-  const text = normalize(e.text ?? "", botUserId);
   let target: string | null;
   let context: string | undefined;
   let create: { key: string; title: string } | null = null;
@@ -203,54 +189,53 @@ async function deliver(run: Running, e: Message) {
   if (dm && !inThread) {
     // Top-level DMs have their own chat, apart from the main chat. Once archived (idle, or !new) it stays in
     // History, and the next DM opens a fresh one.
-    key = `slack:${teamId}:${run.bot.botId}:${e.channel}:dm`;
+    key = `${source}:${teamId}:${run.bot.botId}:${e.channel}:dm`;
     target = await sideChatFor(paseo, key, false);
-    if (!target && !command) create = { key, title: sideTitle("DM", text) };
+    if (!target && !command) create = { key, title: sideTitle(name, "DM", text) };
   } else {
     // A thread, in the DM or a channel: its bound side chat, else a new one. In a channel only when the bot is
     // mentioned or the thread is under its post; every thread in the DM is the owner talking to the bot.
-    const mentioned = (e.text ?? "").includes(`<@${botUserId}>`);
     if (!dm && !inThread && !mentioned) return;
-    key = `slack:${teamId}:${run.bot.botId}:${e.channel}:${rootTs}`;
+    key = `${source}:${teamId}:${run.bot.botId}:${e.channel}:${rootTs}`;
     target = await sideChatFor(paseo, key);
-    if (!target && !dm && !mentioned && e.parent_user_id !== botUserId) return;
+    if (!target && !dm && !mentioned && !e.underBotPost) return;
     if (!target && !command) {
-      const earlier = inThread ? (await replies(botToken, e.channel, rootTs)).filter((m) => Number(m.ts) < Number(e.ts)) : [];
-      if (earlier.length) context = threadHistory(earlier.map((m) => ({ from: from(run, m), text: asText(run, m) })));
-      create = { key, title: sideTitle(dm ? "DM thread" : `#${await channelName(botToken, e.channel)}`, text) };
+      const earlier = inThread ? await platform.earlier(e.channel, rootTs, e.ts) : [];
+      if (earlier.length) context = threadHistory(earlier);
+      create = { key, title: sideTitle(name, dm ? "DM thread" : `#${await platform.channelName(e.channel)}`, text) };
     }
   }
   if (command) return runCommand(run, e, command, target, dm && !inThread, key);
 
   // 👀 first: a fast turn's ✅ must not land before it.
-  await react(botToken, e.channel, e.ts, "seen");
+  await platform.mark(e.channel, e.ts, "seen");
   const files = await saveFiles(run, e);
-  const frame = wrap({
+  const frame = wrap(platform, {
     place: dm ? "dm" : "channel",
     // Where the reply goes: a top-level DM stays top-level; a channel message always gets a thread.
-    thread: `${e.channel}:${dm ? (e.thread_ts ?? "") : rootTs}`,
+    thread: `${e.channel}:${dm ? (e.threadTs ?? "") : rootTs}`,
     ts: e.ts,
     late: lateness(e.ts),
     text: [text, ...files.lines].filter(Boolean).join("\n"),
     context,
   });
-  const messageId = uuidv5(`slack:${teamId}:${e.channel}:${e.ts}`);
+  const messageId = uuidv5(`${source}:${teamId}:${e.channel}:${e.ts}`);
   try {
-    if (create) target = await createSideChat(paseo, run.bot, { ...create, frame, messageId, images: files.images });
+    if (create) target = await createSideChat(paseo, run.bot, { source, ...create, frame, messageId, images: files.images });
     else
       await paseo.agents.ref(target!).send(frame, {
         messageId,
         // `stop` / `停` always interrupts; other messages follow the bot's configured behavior (default: steer).
-        activeTurnBehavior: resolveActiveTurnBehavior(text, run.cfg.activeTurnBehavior),
+        activeTurnBehavior: resolveActiveTurnBehavior(text, platform.cfg.activeTurnBehavior),
         ...(files.images.length ? { images: files.images } : {}),
       });
     // Before the turn ends, so the Bots row never flashes this chat's finish as unread.
     await setDelivered(paseo, target!, true).catch((error) => log("delivered mark failed:", String(error)));
   } catch (error) {
-    if (/agent_request_key_conflict/.test(String(error))) return log("duplicate Slack message refused by Paseo");
+    if (/agent_request_key_conflict/.test(String(error))) return log(`duplicate ${name} message refused by Paseo`);
     console.error("[channels] delivery to the chat failed:", String(error));
-    await post(botToken, e.channel, "Not delivered; see the Paseo plugin log.", dm ? e.thread_ts : rootTs).catch(() => {});
-    await finish(botToken, e.channel, e.ts, "failed");
+    await platform.post(e.channel, "Not delivered; see the Paseo plugin log.", dm ? e.threadTs : rootTs).catch(() => {});
+    await platform.mark(e.channel, e.ts, "failed");
   }
 }
 
@@ -279,17 +264,17 @@ async function compactionAfter(agentId: string): Promise<{ preTokens?: number }>
 }
 
 /**
- * `!new` and `!compact` for the chat behind this Slack conversation (never the main chat), answered in place.
+ * `!new` and `!compact` for the chat behind this conversation (never the main chat), answered in place.
  * `!new` works like Paseo's own /clear on every harness: the chat is archived and a fresh one takes its place (a
  * top-level DM's next message opens it; a thread gets a new empty chat bound to it, and the newest bound chat wins).
- * `!compact` sends the harness's own /compact. These turns carry no Slack frame, so nothing else posts from them.
+ * `!compact` sends the harness's own /compact. These turns carry no frame, so nothing else posts from them.
  */
-async function runCommand(run: Running, e: Message, command: SessionCommand, target: string | null, dmChat: boolean, key: string) {
+async function runCommand(run: Running, e: IncomingMessage, command: SessionCommand, target: string | null, dmChat: boolean, key: string) {
   const paseo = currentHandle()!;
-  const { botToken } = run.cfg;
-  const threadTs = e.thread_ts ?? (dmChat ? undefined : e.ts);
+  const { platform } = run;
+  const threadTs = e.threadTs ?? (dmChat ? undefined : e.ts);
   const verb = command === "new" ? "start over" : "compact";
-  await react(botToken, e.channel, e.ts, "seen");
+  await platform.mark(e.channel, e.ts, "seen");
   let text: string;
   let mark: "done" | "failed" = "done";
   try {
@@ -297,10 +282,10 @@ async function runCommand(run: Running, e: Message, command: SessionCommand, tar
     if (!agent) text = `Nothing to ${verb} here yet.`;
     else if (command === "new" && dmChat) {
       await agent.archive();
-      text = `✨ Started over: your next message opens a fresh "[Slack] DM" chat. The old one stays in Paseo's History.`;
+      text = `✨ Started over: your next message opens a fresh "[${platform.name}] DM" chat. The old one stays in Paseo's History.`;
     } else if (command === "new") {
       const old = await agent.refresh();
-      await createSideChat(paseo, run.bot, { key, title: old?.agent.title ?? sideTitle("DM thread", "") });
+      await createSideChat(paseo, run.bot, { source: platform.source, key, title: old?.agent.title ?? sideTitle(platform.name, "DM thread", "") });
       await agent.archive();
       text = "✨ Started over: this thread goes on in a fresh chat. The old one stays in Paseo's History.";
     } else if (command === "compact" && !(await hasCommand(target!, "compact"))) {
@@ -317,27 +302,27 @@ async function runCommand(run: Running, e: Message, command: SessionCommand, tar
     text = `❌ Couldn't ${verb}: ${String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 200)}`;
     mark = "failed";
   }
-  await post(botToken, e.channel, text, threadTs).catch((error) => log("command reply failed:", String(error)));
-  await finish(botToken, e.channel, e.ts, mark).catch((error) => log("reaction failed:", String(error)));
+  await platform.post(e.channel, text, threadTs).catch((error) => log("command reply failed:", String(error)));
+  await platform.mark(e.channel, e.ts, mark).catch((error) => log("reaction failed:", String(error)));
 }
 
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_IMAGE = 5 * 1024 * 1024;
 
-/** Saves up to 8 files under `<home>/inbox/slack/`; pictures also go to the model inline. */
-async function saveFiles(run: Running, e: Message) {
+/** Saves up to 8 files under `<home>/inbox/<source>/`; pictures also go to the model inline. */
+async function saveFiles(run: Running, e: IncomingMessage) {
   const lines: string[] = [];
   const images: { data: string; mimeType: string }[] = [];
-  if (!e.files?.length) return { lines, images };
-  const dir = join(run.bot.home, "inbox", "slack");
+  if (!e.files.length) return { lines, images };
+  const dir = join(run.bot.home, "inbox", run.platform.source);
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, "..", ".gitignore"))) writeFileSync(join(dir, "..", ".gitignore"), "*\n");
   for (const f of e.files.slice(0, 8)) {
     const name = safeName(f.name ?? "file");
     const mime = f.mimetype ?? "application/octet-stream";
     try {
-      if (!f.url_private_download || (f.size ?? 0) > MAX_FILE) throw new Error("no download address, or larger than 20 MB");
-      const bytes = await download(run.cfg.botToken, f.url_private_download, MAX_FILE);
+      if (!f.download || (f.size ?? 0) > MAX_FILE) throw new Error("no download address, or larger than 20 MB");
+      const bytes = await f.download(MAX_FILE);
       const path = join(dir, `${e.ts}-${name}`);
       if (!existsSync(path)) writeFileSync(path, bytes);
       lines.push(`[file: ${path}, ${mime}, ${size(bytes.length)}]`);
