@@ -111,14 +111,16 @@ export class FeishuPlatform implements Platform {
     if (!info.isFile() || !info.size) throw new Error(`${path} is not a regular file with content`);
     if (info.size > limit * 1024 * 1024) throw new Error(`${name} is ${size(info.size)}; Feishu takes ${picture ? "pictures" : "files"} of at most ${limit} MB`);
     const bytes = await readFile(path);
-    const key = await call(() => this.client.request<{ code?: number; msg?: string; data?: { image_key?: string; file_key?: string } }>({
-      method: "POST",
-      url: `/open-apis/im/v1/${picture ? "images" : "files"}`,
-      headers: { "Content-Type": "multipart/form-data" },
-      // "stream" suits every file: the types with a name of their own would need other message types, or change nothing.
-      data: picture ? { image_type: "message", image: bytes } : { file_type: "stream", file_name: name, file: bytes },
-      timeout: 300_000,
-    }));
+    const key = await call(() =>
+      this.client.request<{ code?: number; msg?: string; data?: { image_key?: string; file_key?: string } }>({
+        method: "POST",
+        url: `/open-apis/im/v1/${picture ? "images" : "files"}`,
+        headers: { "Content-Type": "multipart/form-data" },
+        // "stream" takes any file; audio and video types would need message types of their own.
+        data: picture ? { image_type: "message", image: bytes } : { file_type: "stream", file_name: name, file: bytes },
+        timeout: 300_000,
+      }),
+    );
     if (comment) await this.post(channel, comment, threadId);
     await sendMessage(this.client, threadId ? { thread: threadId } : { chat: channel }, picture ? "image" : "file", key);
   }

@@ -40,8 +40,12 @@ export async function startFakeFeishu() {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks);
-    const type = req.headers["content-type"] ?? "";
-    const form = type.startsWith("multipart/") ? await new Response(raw, { headers: { "content-type": type } }).formData() : null;
+    // Read by hand: the SDK sends the bytes without a file name, which FormData would decode as text.
+    const boundary = /^multipart\/form-data; boundary=(.*)$/.exec(req.headers["content-type"] ?? "")?.[1];
+    const form = boundary && new Map(raw.toString("latin1").split(`--${boundary}`).slice(1, -1).map((part) => {
+      const at = part.indexOf("\r\n\r\n");
+      return [/name="([^"]*)"/.exec(part.slice(0, at))[1], Buffer.from(part.slice(at + 4, -2), "latin1")];
+    }));
     const body = raw.length && !form ? JSON.parse(raw.toString()) : {};
     const url = new URL(req.url, "http://fake");
     const path = url.pathname.replace("/open-apis/", "");
@@ -59,11 +63,11 @@ export async function startFakeFeishu() {
     if (req.headers.authorization !== "Bearer t-fake") return refuse(99991663, "Invalid access token");
     if (form) {
       const kind = path === "im/v1/images" ? "image" : "file";
-      const bytes = Buffer.from(await form.get(kind).arrayBuffer());
+      const bytes = form.get(kind);
       if (!bytes.length) return refuse(234010, "File's size can't be 0.");
       if (kind === "image" && !/^(\x89PNG|\xff\xd8|GIF8)/.test(bytes.toString("latin1", 0, 4))) return refuse(234011, "Can't regonnize the image format.");
       const key = `${kind}_up${++seq}`;
-      fake.files.set(key, { kind, bytes, name: form.get("file_name") });
+      fake.files.set(key, { kind, bytes, name: form.get("file_name")?.toString() });
       return ok({ [`${kind}_key`]: key });
     }
     const [, , , id, what, reactionId] = path.split("/");
