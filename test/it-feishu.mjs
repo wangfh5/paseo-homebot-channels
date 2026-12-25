@@ -1,4 +1,4 @@
-// Integration test for Feishu DMs, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
+// Integration test for Feishu DMs and scheduled runs, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
 // <tmp>/hbc-itf-*) with homebot and this plugin, driven through the two fakes. Never touches ~/.paseo, feishu.cn or
 // slack.com. Usage: node test/it-feishu.mjs
 import { execFileSync } from "node:child_process";
@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_ID, APP_SECRET, CHAT, OWNER, startFakeFeishu } from "./fake-feishu.mjs";
+import { APP_ID, APP_SECRET, CHAT, GROUP, NOT_IN, OWNER, startFakeFeishu } from "./fake-feishu.mjs";
 import * as slackIds from "./fake-slack.mjs";
 
 const PLUGIN = resolve(import.meta.dirname, "..");
@@ -68,11 +68,11 @@ async function connect() {
   paseo = createPaseoApi(client);
 }
 const rpc = (plugin, method, input = {}) => client.invokePluginRpc(plugin, method, input);
-async function saveBot(platform, cfg) {
+async function saveBot(platform, cfg, state = "on") {
   const cur = await rpc("homebot-channels", `settings.${platform}.read`);
   const res = await rpc("homebot-channels", `settings.${platform}.write`, { revision: cur.revision, values: { bots: { [bot.botId]: cfg } } });
   assert(res.status === "saved", `settings not saved: ${JSON.stringify(res)}`);
-  await until(`${platform} on`, async () => (await rpc("homebot-channels", `${platform}.bots`))[0]?.status.state === "on", 20_000);
+  await until(`${platform} ${state}`, async () => (await rpc("homebot-channels", `${platform}.bots`))[0]?.status.state === state, 20_000);
 }
 /** The chats bound to a conversation of the DM, newest first; live ones only unless `archived`. */
 const chats = async (end, archived = false) =>
@@ -224,11 +224,12 @@ try {
     assert(messages.length === 1 && messages[0].split("\n")[0].endsWith('sender="owner" late="12m">'), `no fresh chat, or not marked late: ${messages}`);
   });
 
+  const slackCfg = {
+    enabled: true, botToken: "xoxb-1-test-bot", appToken: `xapp-1-${slackIds.APP_ID}-1-secret`,
+    teamId: slackIds.TEAM, botUserId: slackIds.BOT_USER, appId: slackIds.APP_ID, ownerUserId: "U0OWNER1", dmChannelId: slackIds.DM,
+  };
   await check("F9 on Slack too: each platform's messages, replies and marks stay with it", async () => {
-    await saveBot("slack", {
-      enabled: true, botToken: "xoxb-1-test-bot", appToken: `xapp-1-${slackIds.APP_ID}-1-secret`,
-      teamId: slackIds.TEAM, botUserId: slackIds.BOT_USER, appId: slackIds.APP_ID, ownerUserId: "U0OWNER1", dmChannelId: slackIds.DM,
-    });
+    await saveBot("slack", slackCfg);
     const since = Date.now();
     const f = feishu.dm("Reply with exactly from-feishu and nothing else.");
     const s = slack.dm("U0OWNER1", "Reply with exactly from-slack and nothing else.");
@@ -248,19 +249,97 @@ try {
     assert(feishu.posts(since).length === 1 && slack.posts(since).length === 1, "a turn typed in Paseo was posted");
   });
 
-  await check("F10 a scheduled run still goes to Slack only", async () => {
-    const since = Date.now();
-    const out = JSON.parse(cli(["schedule", "create", "--name", "itf", "--cwd", (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home, "--provider", `claude/${MODEL}`, "--mode", "auto", "--every", "24h", "--run-now", "--json", "Reply with exactly sched-dm and nothing else."]));
+  /** Starts one run per prompt, and deletes the schedules when `fn` is done. `fn` gets a function that finds a run by its key. */
+  async function withRuns(prompts, fn) {
+    const { home } = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot;
+    const ids = {};
     try {
-      await until("the Slack post", () => slack.posts(since).find((p) => /sched-dm/.test(p.markdown_text)));
-      await sleep(2000);
-      assert(!feishu.posts(since).length, "a scheduled run was posted to Feishu");
+      for (const [key, prompt] of Object.entries(prompts)) {
+        const out = JSON.parse(cli(["schedule", "create", "--name", key, "--cwd", home, "--provider", `claude/${MODEL}`, "--mode", "auto", "--every", "24h", "--run-now", "--json", prompt]));
+        ids[key] = out.id ?? out.schedule?.id;
+      }
+      await fn(async (key) => (await paseo.agents.list({ filter: { labels: { "paseo.schedule-id": ids[key] }, includeArchived: true } })).entries[0]?.agent);
     } finally {
-      cli(["schedule", "delete", out.id ?? out.schedule?.id]);
+      for (const id of Object.values(ids)) cli(["schedule", "delete", id]);
+    }
+  }
+  const say = (word, ...lines) => [`Reply with exactly ${word} and nothing else.`, ...lines].join("\n");
+  /** Every post on both platforms, as "<channel> <text>". */
+  const allPosts = (since) => [...feishu.posts(since).map((p) => `${p.chat} ${p.text}`), ...slack.posts(since).map((p) => `${p.channel} ${p.markdown_text}`)];
+  const only = (since, word, expected) => {
+    const got = allPosts(since).filter((p) => p.includes(word));
+    assert(got.length === expected.length && expected.every((re) => got.some((p) => re.test(p))), `${word}: ${JSON.stringify(got)}`);
+  };
+
+  await check("F10 scheduled runs with both connected: each follows its lines; a refused group post and a run without a line reach the owner's DM", async () => {
+    const since = Date.now();
+    const runs = {
+      noline: say("sched-noline"),
+      both: say("sched-both", `Slack: ${slackIds.CHAN}`, `Feishu: ${GROUP}`),
+      slackonly: say("sched-slackonly", "Slack: dm"),
+      feishudm: say("sched-feishudm", "Feishu: dm"),
+      notin: say("sched-notin", `Feishu: ${NOT_IN}`),
+      none: say("sched-none", "Feishu: none"),
+    };
+    await withRuns(runs, async (runOf) => {
+      await until("the posts", () => ["noline", "slackonly", "feishudm", "notin"].every((k) => allPosts(since).some((p) => p.includes(`sched-${k}`))) && allPosts(since).filter((p) => p.includes("sched-both")).length === 2, 180_000);
+      await until("the silent run's end", async () => {
+        const run = await runOf("none");
+        return run && run.status !== "running" && (await userMessages(run.id)).length;
+      });
+      await sleep(3000);
+      only(since, "sched-noline", [new RegExp(`^${slackIds.DM} sched-noline\\W*\\n\\n_This schedule names no target\\. .*"Feishu: dm"`)]);
+      only(since, "sched-both", [new RegExp(`^${slackIds.CHAN} sched-both\\W*$`), new RegExp(`^${GROUP} sched-both\\W*$`)]);
+      only(since, "sched-slackonly", [new RegExp(`^${slackIds.DM} sched-slackonly\\W*$`)]);
+      only(since, "sched-feishudm", [new RegExp(`^${CHAT} sched-feishudm\\W*$`)]);
+      only(since, "sched-notin", [new RegExp(`^${CHAT} Couldn't post '.+' to ${NOT_IN}: add the bot to that group, or check the group ID \\(.*230002\\)\\.\\n\\nsched-notin`)]);
+      only(since, "sched-none", []);
+      for (const key of ["noline", "both", "slackonly", "feishudm", "notin"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
+      assert(!(await delivered((await runOf("none")).id)), "a Feishu: none run is marked delivered");
+    });
+  });
+
+  await check("F11 a scheduled run's problems go to the DM on its platform: ⏸ and ⚠️", async () => {
+    const since = Date.now();
+    await withRuns({ waits: `Use the Write tool to create the file ${ROOT}/waits.txt with the content x, then reply with exactly sched-waits.\nFeishu: ${GROUP}` }, async (runOf) => {
+      await until("the ⏸ line", () => feishu.posts(since).some((p) => p.text.startsWith("⏸")));
+      await client.cancelAgent((await runOf("waits")).id);
+      await until("the ⚠️ line", () => feishu.posts(since).some((p) => p.text.startsWith("⚠️")), 60_000);
+      await sleep(2000);
+      const [wait, warn, ...more] = allPosts(since);
+      assert(new RegExp(`^${CHAT} ⏸ Scheduled run '.+' is waiting for approval in Paseo: `).test(wait), wait);
+      assert(new RegExp(`^${CHAT} ⚠️ Scheduled run '.+' (stopped before finishing|failed: )`).test(warn) && !more.length, JSON.stringify([warn, more]));
+    });
+  });
+
+  await check("F12 an agent asked for a schedule in the Feishu DM ends its prompt with Feishu: dm", async () => {
+    const m = feishu.dm("Create a Paseo schedule with the create_schedule tool: every day at 09:00, send me a one-line joke. Do not run it now.");
+    const list = () => [JSON.parse(cli(["schedule", "ls", "--json"]))].flat();
+    const [made] = await approveUntil("the schedule", () => list().length && list());
+    try {
+      await approveUntil("the answer", () => feishu.marks(m).join() === "CheckMark");
+      const { prompt, target } = JSON.parse(cli(["schedule", "inspect", made.id, "--json"]));
+      assert(/\nFeishu: dm\s*$/.test(prompt), JSON.stringify({ prompt, target }));
+    } finally {
+      cli(["schedule", "delete", made.id]);
     }
   });
 
-  await check("F11 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
+  await check("F13 with Slack off, what was meant for it comes to the Feishu DM with the reason; no line means the Feishu DM", async () => {
+    await saveBot("slack", { ...slackCfg, enabled: false }, "off");
+    const since = Date.now();
+    await withRuns({ off: say("sched-off", `Slack: ${slackIds.CHAN}`), twice: say("sched-twice", "Slack: dm", "Feishu: dm"), alone: say("sched-alone") }, async (runOf) => {
+      await until("the posts", () => ["sched-off", "sched-alone", "sched-twice"].every((w) => allPosts(since).some((p) => p.includes(w))) && feishu.posts(since).length === 4, 180_000);
+      await sleep(3000);
+      only(since, "sched-off", [new RegExp(`^${CHAT} Couldn't post '.+' to Slack: Slack is not connected for this bot\\.\\n\\nsched-off`)]);
+      only(since, "sched-alone", [new RegExp(`^${CHAT} sched-alone\\W*$`)]);
+      const notes = feishu.posts(since).filter((p) => /to Slack: Slack is not connected for this bot\.$/.test(p.text));
+      assert(feishu.posts(since).length === 4 && notes.length === 1, JSON.stringify(allPosts(since)));
+      for (const key of ["off", "twice", "alone"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
+    });
+  });
+
+  await check("F14 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");
     await client.close();

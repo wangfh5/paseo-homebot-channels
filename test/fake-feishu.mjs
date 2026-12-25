@@ -9,6 +9,9 @@ export const APP_ID = "cli_0123456789abcdef";
 export const APP_SECRET = "feishu-app-secret";
 export const CHAT = "oc_dm1";
 export const OWNER = "ou_owner";
+export const GROUP = "oc_group1";
+/** A group the bot is not in. */
+export const NOT_IN = "oc_notin";
 
 const Frame = protobuf.parse(`syntax = "proto2";
 message Header { required string key = 1; required string value = 2; }
@@ -72,6 +75,7 @@ export async function startFakeFeishu() {
       return ok({ reaction_id: reactions.get(type) });
     }
     // Sending, or replying to a message.
+    if (body.receive_id === NOT_IN) return refuse(230002, "Bot/User can NOT be out of the chat.");
     if (body.msg_type === "interactive") {
       const text = JSON.parse(body.content).body.elements[0].content;
       const why =
@@ -84,7 +88,7 @@ export async function startFakeFeishu() {
       }
     }
     const root = id && fake.messages.get(id);
-    const sent = store({ msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
+    const sent = store({ msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" }, ...(body.receive_id === GROUP ? { chat_id: GROUP } : {}) });
     if (root) Object.assign(sent, { root_id: id, parent_id: id, ...(body.reply_in_thread ? { thread_id: threadUnder(root) } : {}) });
     return ok(item(sent));
   });
@@ -132,13 +136,13 @@ export async function startFakeFeishu() {
       });
       return fake.deliver(m, { chat_type });
     },
-    /** What the bot sent since then: { id, type, text, thread } (`thread`: the message it hangs from). */
+    /** What the bot sent since then: { id, chat, type, text, thread } (`thread`: the message it hangs from). */
     posts: (since = 0) =>
       [...fake.messages.values()]
         .filter((m) => m.at >= since && m.sender.id === APP_ID)
         .map((m) => {
           const content = JSON.parse(m.content);
-          return { id: m.message_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
+          return { id: m.message_id, chat: m.chat_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
         }),
     marks: (m) => [...m.reactions.keys()],
     close: async () => {

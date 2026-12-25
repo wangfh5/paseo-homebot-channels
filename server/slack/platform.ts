@@ -2,7 +2,7 @@ import type { BotSlack } from "../../shared/contract";
 import type { FullPlatform, IncomingMessage, Mark } from "../platform";
 import { SlackError, channelName, download, finish, post, react, replies, upload } from "./api";
 import { SlackSocket } from "./socket";
-import { SLACK, normalize, slackTarget } from "./text";
+import { SLACK, normalize } from "./text";
 
 type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type" | "user" | "text" | "ts" | "thread_ts" | "parent_user_id" | "bot_id" | "app_id" | "client_msg_id", string>> & {
   files?: { name?: string; mimetype?: string; size?: number; url_private_download?: string }[];
@@ -103,10 +103,6 @@ export class SlackPlatform implements FullPlatform {
 
   upload(channel: string, path: string, threadTs?: string, comment?: string) {
     return upload(this.cfg.botToken, channel, path, threadTs, comment);
-  }
-
-  scheduleTarget(prompt: string) {
-    return slackTarget(prompt);
   }
 
   cannotPostHint(error: unknown) {

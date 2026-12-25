@@ -371,7 +371,7 @@ export function runsFor(agent: PluginHookAgent): Running[] {
   return [running.slack.get(hb.botId), running.feishu.get(hb.botId)].filter((run) => !!run);
 }
 
-/** Its Slack connection, for scheduled runs and `slack_send`. */
+/** Its Slack connection, for `slack_send`. */
 export function slackRunFor(agent: PluginHookAgent) {
   return runsFor(agent).length ? running.slack.get(homebotOf(agent.metadata)!.botId) : undefined;
 }

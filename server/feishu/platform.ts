@@ -2,7 +2,7 @@ import type { Client, WSClient } from "@larksuiteoapi/node-sdk";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
 import { chunk } from "../text";
-import { type FeishuError, call, clientOptions, lark } from "./api";
+import { FeishuError, call, clientOptions, lark } from "./api";
 import { FEISHU, cardMarkdown, messageText, neutralize, parseEvent } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
@@ -138,6 +138,12 @@ export class FeishuPlatform implements Platform {
   /** Group messages are dropped so far, so nothing asks for a name. */
   async channelName(channel: string) {
     return channel;
+  }
+
+  /** Any refusal: Feishu has many codes for a group (unknown ID, bot not in it, muted), and its message says which. */
+  cannotPostHint(error: unknown) {
+    if (!(error instanceof FeishuError) || error.code === null) return null;
+    return `add the bot to that group, or check the group ID (${error.message})`;
   }
 
   /** `user_card_content`: the bot's own replies are cards, and only this returns their Markdown. */

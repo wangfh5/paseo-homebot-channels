@@ -102,6 +102,9 @@ export function parseEvent({ sender, message: m }: MessageEvent): IncomingMessag
   };
 }
 
+/** Where a scheduled run's reply goes: the line `Feishu: oc_… | dm | none` in the schedule prompt, or null without one. */
+export const feishuTarget = (prompt: string) => /^Feishu:[ \t]*(oc_[a-z0-9]+|dm|none)[ \t]*$/im.exec(prompt)?.[1]?.toLowerCase() ?? null;
+
 /** Feishu refuses a card with more tables than this. */
 const MAX_TABLES = 5;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
