@@ -13,6 +13,9 @@ export function lark() {
     sdk = require("@larksuiteoapi/node-sdk") as typeof Lark;
     // It has no timeout of its own, and a request that hangs would hold up its conversation.
     sdk.defaultHttpInstance.defaults.timeout = 30_000;
+    // Test only: a fake Feishu's address, which production daemons never set. Not a `domain`: the SDK takes its port for a path parameter.
+    const fake = process.env.HOMEBOT_CHANNELS_FEISHU_API;
+    if (fake) sdk.defaultHttpInstance.interceptors.request.use((req) => ({ ...req, url: req.url?.replace("https://open.feishu.cn", fake) }) as typeof req);
   }
   return sdk;
 }
@@ -24,8 +27,7 @@ const silent = { error: nothing, warn: nothing, info: nothing, debug: nothing, t
 export const clientOptions = ({ appId, appSecret, brand }: Pick<BotFeishu, "appId" | "appSecret" | "brand">) => ({
   appId,
   appSecret,
-  // Test only: a fake Feishu's address. Production daemons never set it.
-  domain: process.env.HOMEBOT_CHANNELS_FEISHU_API || (brand === "lark" ? lark().Domain.Lark : lark().Domain.Feishu),
+  domain: brand === "lark" ? lark().Domain.Lark : lark().Domain.Feishu,
   logger: silent,
 });
 

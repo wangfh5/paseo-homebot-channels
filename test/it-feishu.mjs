@@ -1,0 +1,302 @@
+// Integration test for Feishu DMs, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
+// <tmp>/hbc-itf-*) with homebot and this plugin, driven through the two fakes. Never touches ~/.paseo, feishu.cn or
+// slack.com. Usage: node test/it-feishu.mjs
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { APP_ID, APP_SECRET, CHAT, OWNER, startFakeFeishu } from "./fake-feishu.mjs";
+import * as slackIds from "./fake-slack.mjs";
+
+const PLUGIN = resolve(import.meta.dirname, "..");
+const HOMEBOT = resolve(process.env.HOMEBOT_DIR || resolve(PLUGIN, "../paseo-homebot"));
+const CLIENT = join(PLUGIN, "node_modules/@getpaseo/client/dist");
+const TMP = process.platform === "darwin" ? "/private/tmp" : "/tmp";
+const ROOT = `${TMP}/hbc-itf-${process.pid}`;
+const PH = `${ROOT}/ph`;
+const MODEL = process.env.IT_MODEL || "claude-haiku-4-5";
+
+const port = await new Promise((r) => {
+  const s = createServer().listen(0, "127.0.0.1", () => {
+    const { port } = s.address();
+    s.close(() => r(port));
+  });
+});
+const feishu = await startFakeFeishu();
+const slack = await slackIds.startFakeSlack();
+// The daemon must not see this session's Paseo variables.
+const baseEnv = Object.fromEntries(["HOME", "PATH", "USER", "LANG", "TMPDIR"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+const daemonEnv = { ...baseEnv, HOMEBOT_CHANNELS_FEISHU_API: feishu.api, HOMEBOT_CHANNELS_SLACK_API: slack.api, HOMEBOT_CHANNELS_IDLE_MS: "3600000" };
+const cli = (args, env = baseEnv) => execFileSync("paseo", [...args, "--home", PH], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, fn, ms = 120_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(300);
+  }
+}
+const assert = (ok, msg) => {
+  if (!ok) throw new Error(msg);
+};
+const results = [];
+async function check(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    results.push(`PASS ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
+  } catch (error) {
+    results.push(`FAIL ${name}: ${error.message}`);
+    throw error;
+  } finally {
+    console.log(results.at(-1));
+  }
+}
+
+let client;
+let paseo;
+let bot;
+async function connect() {
+  const { DaemonClient } = await import(`${CLIENT}/daemon-client.js`);
+  const { createPaseoApi } = await import(`${CLIENT}/index.js`);
+  client = new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: `hbc-itf-${Date.now()}`, clientType: "cli" });
+  await client.connect();
+  paseo = createPaseoApi(client);
+}
+const rpc = (plugin, method, input = {}) => client.invokePluginRpc(plugin, method, input);
+async function saveBot(platform, cfg) {
+  const cur = await rpc("homebot-channels", `settings.${platform}.read`);
+  const res = await rpc("homebot-channels", `settings.${platform}.write`, { revision: cur.revision, values: { bots: { [bot.botId]: cfg } } });
+  assert(res.status === "saved", `settings not saved: ${JSON.stringify(res)}`);
+  await until(`${platform} on`, async () => (await rpc("homebot-channels", `${platform}.bots`))[0]?.status.state === "on", 20_000);
+}
+/** The chats bound to a conversation of the DM, newest first; live ones only unless `archived`. */
+const chats = async (end, archived = false) =>
+  (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `feishu:${APP_ID}:${bot.botId}:${CHAT}:${end}` }, includeArchived: archived } })).entries.map((e) => e.agent);
+const userMessages = async (agentId) =>
+  (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200 })).entries.filter((e) => e.item.type === "user_message").map((e) => e.item.text);
+const delivered = async (agentId) => (await paseo.agents.ref(agentId).refresh()).agent.metadata?.homebotDelivered === true;
+const marked = (m, mark) => until(`${mark} on "${m.content.slice(0, 40)}"`, () => feishu.marks(m).join() === mark);
+async function approveUntil(what, done, ms = 300_000) {
+  return until(
+    what,
+    async () => {
+      for (const { agent } of (await paseo.agents.list()).entries) {
+        for (const p of agent.pendingPermissions ?? []) await paseo.agents.ref(agent.id).respondToPermission({ requestId: p.id, response: { behavior: "allow" } }).catch(() => {});
+      }
+      return done();
+    },
+    ms,
+  );
+}
+
+try {
+  mkdirSync(PH, { recursive: true });
+  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` } }));
+  cli(["daemon", "start"], daemonEnv);
+  cli(["plugin", "install", HOMEBOT]);
+  cli(["plugin", "install", PLUGIN]);
+  await connect();
+
+  await check("F0 setup: one bot on the test model, connected to Feishu", async () => {
+    bot = await rpc("homebot", "bot.create", { name: "IT Bot", parent: `${ROOT}/bots` });
+    const { home } = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot;
+    const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
+    writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, model: MODEL } }, null, 2));
+    await saveBot("feishu", { enabled: true, activeTurnBehavior: "steer", appId: APP_ID, appSecret: APP_SECRET, brand: "feishu", ownerUserId: OWNER, dmChannelId: CHAT });
+  });
+
+  let pong;
+  await check("F1 DM: its own chat, a card in the DM, one mark at a time, acknowledged at once", async () => {
+    const since = Date.now();
+    const m = feishu.dm("Reply with exactly the word pong and nothing else.");
+    await until("the first mark", () => feishu.marks(m).join() === "Typing", 20_000);
+    await marked(m, "CheckMark");
+    const posts = feishu.posts(since);
+    assert(posts.length === 1 && posts[0].type === "interactive" && !posts[0].thread && /^pong\W*$/i.test(posts[0].text), JSON.stringify(posts));
+    pong = posts[0].id;
+    assert(feishu.acks.get(m.message_id) < 1000, `acknowledged after ${feishu.acks.get(m.message_id)} ms`);
+    const [chat] = await chats("dm");
+    assert(chat?.title.startsWith("[Feishu] DM - Reply with"), chat?.title);
+    const [frame] = await userMessages(chat.id);
+    const ts = String(Number(m.create_time) / 1000);
+    assert(frame.startsWith(`<channel source="feishu" place="dm" thread="${CHAT}:" ts="${ts}" id="${m.message_id}" sender="owner">\nReply`), frame);
+    assert(await delivered(chat.id), "not marked delivered");
+  });
+
+  await check("F2 a duplicate event gives one turn; strangers, groups and files start none", async () => {
+    const [chat] = await chats("dm");
+    const since = Date.now();
+    const m = feishu.dm("Reply with exactly once and nothing else.");
+    feishu.deliver(m);
+    await marked(m, "CheckMark");
+    feishu.deliver(m);
+    const dropped = [
+      feishu.dm("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
+      feishu.dm("Reply exactly group", { chat_type: "group", chat_id: "oc_group" }),
+      feishu.dm("", { msg_type: "image", content: '{"image_key":"img_1"}' }),
+    ];
+    await sleep(5000);
+    assert((await userMessages(chat.id)).length === 2, "not exactly one new message in the chat");
+    assert(dropped.every((d) => !feishu.marks(d).length), "a dropped message got a mark");
+    const posts = feishu.posts(since).map((p) => p.text);
+    assert(posts.length === 2 && /once/i.test(posts[0]) && /only read text in Feishu/.test(posts[1]), JSON.stringify(posts));
+  });
+
+  await check("F3 a quote stays in the DM's chat and brings the quoted card along", async () => {
+    const [chat] = await chats("dm");
+    const since = Date.now();
+    const m = feishu.dm("Quote, word for word, the message this one replies to.", { quote: pong });
+    await marked(m, "CheckMark");
+    const frame = (await userMessages(chat.id)).at(-1);
+    assert(/^<channel [^\n]*>\n<context note="the message this one replies to: [^\n]*>\n\[bot\] pong\W*\n<\/context>\n/i.test(frame), frame);
+    const [post, more] = feishu.posts(since);
+    assert(!more && !post.thread && /pong/i.test(post.text), JSON.stringify(post));
+  });
+
+  await check("F4 a thread gets its own chat, seeded with the thread, and is answered there", async () => {
+    const since = Date.now();
+    const m = feishu.dm("Reply with exactly threaded and nothing else.", { thread: pong });
+    await marked(m, "CheckMark");
+    const [chat, extra] = await chats(pong);
+    assert(chat && !extra && chat.title.startsWith("[Feishu] DM thread - "), chat?.title);
+    const [frame] = await userMessages(chat.id);
+    assert(frame.includes(`thread="${CHAT}:${pong}"`) && /<context note="earlier messages in this Feishu thread[^\n]*\n\[bot\] pong\W*\n<\/context>/i.test(frame), frame);
+    const posts = feishu.posts(since);
+    assert(posts.length === 1 && posts[0].thread === pong && /threaded/i.test(posts[0].text), JSON.stringify(posts));
+    const again = feishu.dm("Reply with exactly again and nothing else.", { thread: pong });
+    await marked(again, "CheckMark");
+    assert((await userMessages(chat.id)).length === 2, "the second thread reply went elsewhere");
+  });
+
+  await check("F5 stop ends the running turn", async () => {
+    const m = feishu.dm("Write a 1500-word essay on the history of tea. No tools.");
+    await until("the first mark", () => feishu.marks(m).length, 20_000);
+    await sleep(2500);
+    const stop = feishu.dm("停");
+    await marked(m, "GeneralDoNotDisturb");
+    await marked(stop, "CheckMark");
+  });
+
+  await check("F6 a refused card is sent as plain text; a long reply is split", async () => {
+    const since = Date.now();
+    const m = feishu.dm("Reply with exactly REFUSE-CARD and nothing else.");
+    await marked(m, "CheckMark");
+    const posts = feishu.posts(since);
+    assert(feishu.refused.length === 1 && posts.length === 1 && posts[0].type === "text" && /REFUSE-CARD/.test(posts[0].text), JSON.stringify(posts));
+    const long = feishu.dm("Write the whole numbers from 1 to 2600, each on its own line, as plain text. No tools, no abbreviation, nothing else.");
+    await marked(long, "CheckMark");
+    const parts = feishu.posts(since).slice(1);
+    assert(parts.length === 2 && parts.every((p) => p.type === "interactive"), `parts: ${parts.map((p) => `${p.type} ${p.text.length}`).join()}`);
+    assert(parts[0].text.length > 4500 && parts[0].text.length <= 9000, `first part ${parts[0].text.length}`);
+  });
+
+  await check("F7 a worker's result comes back to the DM; ⏸ says when a turn waits", async () => {
+    const since = Date.now();
+    const m = feishu.dm(
+      "Delegate this with the Paseo create_agent tool: the worker's only task is to reply with exactly the word worker-pong. Say in one sentence that you started it, then end your turn. When its result arrives, tell me the exact word it replied.",
+    );
+    const answers = () => feishu.posts(since).filter((p) => !p.text.startsWith("⏸"));
+    await approveUntil("the worker's result", () => answers().length >= 2 && /worker-pong/.test(answers().at(-1).text));
+    await marked(m, "CheckMark");
+    assert(feishu.posts(since).some((p) => /^⏸ Waiting for approval in Paseo: /.test(p.text)), "no ⏸ line");
+    assert(feishu.posts(since).every((p) => !p.thread), "something left the top-level DM");
+  });
+
+  await check("F8 !compact answers in place; !new archives the chat and the next DM opens another", async () => {
+    const since = Date.now();
+    const [old] = await chats("dm");
+    const c = feishu.dm("!compact");
+    await marked(c, "CheckMark");
+    assert(/^🗜️ Compacted/.test(feishu.posts(since)[0].text), feishu.posts(since)[0].text);
+    const n = feishu.dm("!new");
+    await marked(n, "CheckMark");
+    assert(/^✨ Started over: .*"\[Feishu\] DM" chat/.test(feishu.posts(since)[1].text), feishu.posts(since)[1].text);
+    assert(!(await chats("dm")).length, "the DM chat is still live");
+    const m = feishu.dm("Reply with exactly fresh and nothing else.");
+    await marked(m, "CheckMark");
+    const [chat] = await chats("dm");
+    assert(chat && chat.id !== old.id && (await userMessages(chat.id)).length === 1, "no fresh chat");
+  });
+
+  await check("F9 on Slack too: each platform's messages, replies and marks stay with it", async () => {
+    await saveBot("slack", {
+      enabled: true, botToken: "xoxb-1-test-bot", appToken: `xapp-1-${slackIds.APP_ID}-1-secret`,
+      teamId: slackIds.TEAM, botUserId: slackIds.BOT_USER, appId: slackIds.APP_ID, ownerUserId: "U0OWNER1", dmChannelId: slackIds.DM,
+    });
+    const since = Date.now();
+    const f = feishu.dm("Reply with exactly from-feishu and nothing else.");
+    const s = slack.dm("U0OWNER1", "Reply with exactly from-slack and nothing else.");
+    await marked(f, "CheckMark");
+    await until("✅ on Slack", () => slack.marks(s).join() === "white_check_mark");
+    const inFeishu = feishu.posts(since).map((p) => p.text);
+    const inSlack = slack.posts(since).map((p) => p.markdown_text);
+    assert(inFeishu.length === 1 && /from-feishu/.test(inFeishu[0]), `Feishu got ${JSON.stringify(inFeishu)}`);
+    assert(inSlack.length === 1 && /from-slack/.test(inSlack[0]), `Slack got ${JSON.stringify(inSlack)}`);
+    const [chat] = await chats("dm");
+    // The other connection sees every turn of this bot too, and must leave the mark alone.
+    await sleep(2000);
+    assert(await delivered(chat.id), "Slack cleared the Feishu chat's delivered mark");
+    // Typed in Paseo: nobody gets it, and it is news in Paseo.
+    await paseo.agents.ref(chat.id).send("Reply with exactly typed and nothing else.");
+    await until("the mark cleared", async () => !(await delivered(chat.id)));
+    assert(feishu.posts(since).length === 1 && slack.posts(since).length === 1, "a turn typed in Paseo was posted");
+  });
+
+  await check("F10 a scheduled run still goes to Slack only", async () => {
+    const since = Date.now();
+    const out = JSON.parse(cli(["schedule", "create", "--name", "itf", "--cwd", (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home, "--provider", `claude/${MODEL}`, "--mode", "auto", "--every", "24h", "--run-now", "--json", "Reply with exactly sched-dm and nothing else."]));
+    try {
+      await until("the Slack post", () => slack.posts(since).find((p) => /sched-dm/.test(p.markdown_text)));
+      await sleep(2000);
+      assert(!feishu.posts(since).length, "a scheduled run was posted to Feishu");
+    } finally {
+      cli(["schedule", "delete", out.id ?? out.schedule?.id]);
+    }
+  });
+
+  await check("F11 daemon restart with no client: connects by itself, a redelivered message is not answered again", async () => {
+    const m = feishu.dm("Reply with exactly before and nothing else.");
+    await marked(m, "CheckMark");
+    await client.close();
+    cli(["daemon", "stop"]);
+    await until("socket closed", () => !feishu.sockets.size, 15_000);
+    cli(["daemon", "start"], daemonEnv);
+    await until("socket after the restart", () => feishu.sockets.size === 1, 40_000);
+    const since = Date.now();
+    feishu.deliver(m);
+    const next = feishu.dm("Reply with exactly after and nothing else.");
+    await marked(next, "CheckMark");
+    const posts = feishu.posts(since).map((p) => p.text);
+    assert(posts.length === 1 && /after/i.test(posts[0]), JSON.stringify(posts));
+    assert(!cli(["plugin", "logs", "homebot-channels"]).includes(APP_SECRET), "the app secret is in the plugin log");
+    await connect();
+  });
+} catch (error) {
+  console.log(String(error?.stack ?? error));
+  try {
+    console.log(cli(["plugin", "logs", "homebot-channels"]).split("\n").slice(-60).join("\n"));
+  } catch {}
+  process.exitCode = 1;
+} finally {
+  await client?.close().catch(() => {});
+  try {
+    cli(["daemon", "stop"]);
+  } catch (error) {
+    console.log("daemon stop:", error.message);
+  }
+  await feishu.close();
+  await slack.close();
+  rmSync(ROOT, { recursive: true, force: true });
+  const slugged = `${ROOT.replace(/[/.]/g, "-")}-`;
+  for (const dir of [join(homedir(), ".claude/projects"), `${TMP}/claude-${process.getuid?.() ?? ""}`]) {
+    try {
+      for (const name of readdirSync(dir)) if (name.startsWith(slugged)) rmSync(join(dir, name), { recursive: true, force: true });
+    } catch {}
+  }
+  console.log(`\n${results.join("\n")}\n${process.exitCode ? "FAILED" : "ALL PASSED"}`);
+}
