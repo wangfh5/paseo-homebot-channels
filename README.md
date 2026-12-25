@@ -19,7 +19,7 @@ No build step and no runtime npm dependencies. Install it on the computer that r
 ## Set up a bot (about 3 minutes, per bot, on the computer that runs it)
 
 1. Make sure both `homebot` and this plugin are installed on that computer's Paseo (see Install).
-2. In the bot's workspace, press **Bot** in the header, then **Open** next to **Slack** in the panel. **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
+2. In the bot's workspace, press the bot's icon in the header, then **Open** next to **Slack** in the panel. **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
 3. **New Slack app (the usual way):** tap **Open Slack with <bot>'s app**. Slack opens with everything filled in. Pick your workspace, then **Create**, **Install to Workspace**, **Allow**. If the browser is signed in to the wrong workspace, use **Copy manifest** and paste it under *Create New App › From a manifest*.
    Optional: **Save icon as PNG** (desktop and web app) saves the bot's icon as a 1024 px PNG for *Basic Information › Display Information › App icon*; Slack does not take SVG.
 4. Copy two tokens from the Slack app's pages into the card:
