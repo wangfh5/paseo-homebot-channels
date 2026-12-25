@@ -83,7 +83,13 @@ export interface Resource {
 /** The pictures and files in a message, in order. Stickers, folders and forwarded messages cannot be downloaded. */
 export function resources(type: string, content: string): Resource[] {
   if (!["image", "file", "audio", "media", "post"].includes(type)) return [];
-  const body = JSON.parse(content);
+  let body;
+  try {
+    body = JSON.parse(content);
+  } catch {
+    // Recalled, as in `messageText`.
+    return [];
+  }
   const elements = type === "post" ? [...(body.content_v2 ?? body.content ?? []).flat(), ...attached(body).filter((f) => f.tag === "file")] : [{ ...body, tag: type }];
   const found: Resource[] = [];
   const picture = (key: string) => found.push({ key, type: "image", name: `image-${found.length + 1}` });

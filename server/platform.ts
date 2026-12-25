@@ -43,6 +43,9 @@ export interface IncomingMessage {
 export interface EarlierMessage {
   from: string;
   text: string;
+  /** As in `IncomingMessage`; missing when the platform does not bring earlier files. */
+  ts?: string | undefined;
+  files?: IncomingFile[] | undefined;
 }
 
 export interface IncomingFile {

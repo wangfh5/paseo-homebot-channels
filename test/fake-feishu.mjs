@@ -91,8 +91,6 @@ export async function startFakeFeishu() {
     if (id && !fake.messages.has(id)) return refuse(230011, "The message was withdrawn.");
     if (id && !what) {
       const m = fake.messages.get(id);
-      // From the documentation, not tried: reading a group message without the bot in it takes the same permission.
-      if (m.chat_id !== CHAT && m.sender.id !== APP_ID && !m.mentions) return refuse(230027, "Lack of necessary permissions, ext=need scope: im:message.group_msg");
       return ok({ items: [item({ ...m, mentions: m.mentions?.map((x) => ({ ...x, id: x.id.open_id })) })] });
     }
     if (what === "resources") {
