@@ -1,14 +1,14 @@
-import { type PluginSurfaceProps, type PluginWorkspacePanelProps, type SettingsState, useRpc, useSettings, useWorkspace } from "@getpaseo/plugin/client";
-import { ExternalLink, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, copyText } from "@getpaseo/plugin/client/ui";
+import { type PluginSurfaceProps, type PluginWorkspacePanelProps, type SettingsState, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { ExternalLink, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSwitch, copyText } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Platform, ScrollView, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Text, View } from "react-native";
 import type { z } from "zod";
-import { type ActiveTurnBehavior, type BotSlack, botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
+import { type BotSlack, botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
 import { EVENTS, FIX_SNIPPET, createAppUrl, manifestFor } from "../shared/manifest";
+import { BotPanel, type Colors, Note, WhileBusy, message } from "./common";
 import { downloadPng } from "./web";
 
-type Colors = PluginSurfaceProps["theme"]["colors"];
 type Schema = typeof slackSettings.schema;
 type Ready = Extract<SettingsState<Schema>, { status: "ready" }>;
 type BotsOutput = typeof botsRpc.output;
@@ -16,29 +16,14 @@ type Bot = z.output<BotsOutput>[number];
 type Done = void | boolean | object;
 type Task = () => Promise<Done>;
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /** Settings › Plugins › Homebot channels › Slack: one card per bot that is live on this host. */
 export function SlackScreen({ theme }: PluginSurfaceProps) {
   return <SlackCards colors={theme.colors} />;
 }
 
 /** The "Slack" tab in a bot workspace's Explorer: the same card, for this workspace's bot only. */
-export function SlackPanel({ theme, layout, workspaceId }: PluginWorkspacePanelProps) {
-  const botId = useWorkspace(workspaceId, (ws) => {
-    const hb = ws.metadata.homebot;
-    return hb && typeof hb === "object" && !Array.isArray(hb) && typeof hb.botId === "string" ? hb.botId : null;
-  });
-  const c = theme.colors;
-  return (
-    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 16 }}>
-      {botId ? (
-        <SlackCards colors={c} botId={botId} />
-      ) : (
-        <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>This workspace is not a bot.</Text>
-      )}
-    </ScrollView>
-  );
+export function SlackPanel(props: PluginWorkspacePanelProps) {
+  return <BotPanel {...props} Cards={SlackCards} />;
 }
 
 /** One card per live bot on this host, or only `botId`'s card. */
@@ -74,11 +59,6 @@ function SlackCards({ colors: c, botId }: { colors: Colors; botId?: string }) {
       {state.saveError ? <Text style={{ ...muted, color: c.statusDanger }}>{state.saveError}</Text> : null}
     </View>
   );
-}
-
-function Note({ children, colors, tone }: { children: ReactNode; colors: Colors; tone?: "danger" | "warning" }) {
-  const color = tone === "danger" ? colors.statusDanger : tone === "warning" ? colors.statusWarning : colors.foregroundMuted;
-  return <Text style={{ color, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 6 }}>{children}</Text>;
 }
 
 function statusLine(bot: Bot, saved: BotSlack | undefined) {
@@ -259,24 +239,12 @@ function Claim({ bot, saved, state, store, run, colors }: StepProps) {
   );
 }
 
-const ACTIVE_TURN_OPTIONS: readonly { label: string; value: ActiveTurnBehavior }[] = [
-  { label: "Steer (default)", value: "steer" },
-  { label: "Queue", value: "queue" },
-  { label: "Interrupt", value: "interrupt" },
-];
-
 function Manage({ bot, saved, store, run, colors }: StepProps) {
   const test = useRpc(testMessageRpc);
   return (
     <>
       <SettingsSwitch label="Connected" value={saved.enabled} onValueChange={(enabled) => void store({ ...saved, enabled })} />
-      <SettingsSelect
-        label="While busy"
-        hint="How new Slack messages behave mid-turn (harnesses without steer interrupt instead). stop / 停 always interrupts."
-        value={saved.activeTurnBehavior ?? "steer"}
-        options={ACTIVE_TURN_OPTIONS}
-        onValueChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })}
-      />
+      <WhileBusy platform="Slack" value={saved.activeTurnBehavior ?? "steer"} onChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })} />
       <SettingsAction label="DM the owner from the bot" actionLabel="Send test message" disabled={bot.status.state !== "on"} onPress={run(() => test({ botId: bot.botId }))} />
       <IconAction bot={bot} run={run} />
       <SettingsAction label="Delete the tokens from this host" actionLabel="Forget" onPress={run(() => store(undefined))} />

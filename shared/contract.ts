@@ -35,6 +35,34 @@ export const slackSettings = defineSettings({
 export type SlackSettings = z.output<typeof slackSettings.schema>;
 export type BotSlack = z.output<typeof botSlackSchema>;
 
+/**
+ * One Feishu app per bot, keyed by the homebot botId; created by scanning a QR code, so no field is ever typed.
+ * Only the server reads and writes these settings: the app secret must not travel in an RPC result to the client.
+ */
+export const botFeishuSchema = z.object({
+  enabled: z.boolean().default(true),
+  /** How a Feishu message behaves while a turn is already running. */
+  activeTurnBehavior: activeTurnBehaviorSchema.default("steer"),
+  appId: z.string(),
+  appSecret: z.string(),
+  /** Which service the app lives on: feishu.cn or larksuite.com. */
+  brand: z.enum(["feishu", "lark"]),
+  /** The `open_id` of the person who scanned the code. */
+  ownerUserId: z.string(),
+  /** The owner's DM with the bot (`chat_id`), from the first message to them. */
+  dmChannelId: z.string().optional(),
+});
+
+export const feishuSettings = defineSettings({
+  id: "feishu",
+  scope: "host",
+  version: 1,
+  schema: z.object({ bots: z.record(z.string(), botFeishuSchema).default({}) }),
+});
+
+export type FeishuSettings = z.output<typeof feishuSettings.schema>;
+export type BotFeishu = z.output<typeof botFeishuSchema>;
+
 export const statusSchema = z.object({
   state: z.enum(["off", "connecting", "on", "error"]),
   detail: z.string().optional(),
@@ -89,3 +117,38 @@ export const testMessageRpc = defineRpc({
   input: z.object({ botId: z.string() }),
   output: z.object({ ok: z.boolean() }),
 });
+
+// --- Feishu
+
+/** The homebot bots live on this host, with their Feishu connection. Never includes the app secret. */
+export const feishuBotsRpc = defineRpc({
+  name: "feishu.bots",
+  input: z.object({}),
+  output: z.array(
+    z.object({
+      botId: z.string(),
+      name: z.string(),
+      status: statusSchema,
+      /** Null when not connected. */
+      settings: botFeishuSchema.pick({ enabled: true, activeTurnBehavior: true, appId: true, brand: true }).nullable(),
+      /** A connection being set up; `code` is missing before the QR code arrives and after it was scanned. */
+      setup: z.object({ code: z.object({ url: z.string(), qr: z.string(), expiresInSeconds: z.number() }).optional() }).nullable(),
+      error: z.string().optional(),
+    }),
+  ),
+});
+export type FeishuBot = z.output<typeof feishuBotsRpc.output>[number];
+
+const botInput = z.object({ botId: z.string() });
+const ok = z.object({ ok: z.boolean() });
+
+/** Starts creating the bot's app; the QR code, and what became of it, show up in `feishu.bots`. */
+export const feishuConnectRpc = defineRpc({ name: "feishu.connect", input: botInput, output: ok });
+export const feishuCancelRpc = defineRpc({ name: "feishu.cancel", input: botInput, output: ok });
+export const feishuUpdateRpc = defineRpc({
+  name: "feishu.update",
+  input: botInput.extend({ enabled: z.boolean().optional(), activeTurnBehavior: activeTurnBehaviorSchema.optional() }),
+  output: ok,
+});
+export const feishuDisconnectRpc = defineRpc({ name: "feishu.disconnect", input: botInput, output: ok });
+export const feishuTestMessageRpc = defineRpc({ name: "feishu.test-message", input: botInput, output: ok });
