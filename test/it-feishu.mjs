@@ -217,10 +217,11 @@ try {
     await marked(n, "CheckMark");
     assert(/^✨ Started over: .*"\[Feishu\] DM" chat/.test(feishu.posts(since)[1].text), feishu.posts(since)[1].text);
     assert(!(await chats("dm")).length, "the DM chat is still live");
-    const m = feishu.dm("Reply with exactly fresh and nothing else.");
+    const m = feishu.dm("Reply with exactly fresh and nothing else.", { create_time: String(Date.now() - 12.5 * 60_000) });
     await marked(m, "CheckMark");
     const [chat] = await chats("dm");
-    assert(chat && chat.id !== old.id && (await userMessages(chat.id)).length === 1, "no fresh chat");
+    const messages = chat && chat.id !== old.id ? await userMessages(chat.id) : [];
+    assert(messages.length === 1 && messages[0].split("\n")[0].endsWith('sender="owner" late="12m">'), `no fresh chat, or not marked late: ${messages}`);
   });
 
   await check("F9 on Slack too: each platform's messages, replies and marks stay with it", async () => {
@@ -259,13 +260,13 @@ try {
     }
   });
 
-  await check("F11 daemon restart with no client: connects by itself, a redelivered message is not answered again", async () => {
+  await check("F11 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");
     await client.close();
     cli(["daemon", "stop"]);
     await until("socket closed", () => !feishu.sockets.size, 15_000);
-    cli(["daemon", "start"], daemonEnv);
+    cli(["daemon", "start"], { ...daemonEnv, HOMEBOT_CHANNELS_IDLE_MS: "30000" });
     await until("socket after the restart", () => feishu.sockets.size === 1, 40_000);
     const since = Date.now();
     feishu.deliver(m);
@@ -275,6 +276,8 @@ try {
     assert(posts.length === 1 && /after/i.test(posts[0]), JSON.stringify(posts));
     assert(!cli(["plugin", "logs", "homebot-channels"]).includes(APP_SECRET), "the app secret is in the plugin log");
     await connect();
+    const [chat] = await chats("dm");
+    await until("the idle DM chat archived", async () => (await paseo.agents.ref(chat.id).refresh()).agent.archivedAt, 90_000);
   });
 } catch (error) {
   console.log(String(error?.stack ?? error));

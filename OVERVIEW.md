@@ -1,6 +1,6 @@
 # Homebot channels
 
-Homebot Channels connects Slack to native Paseo side chats. Each bot uses its existing Homebot memory, permissions and schedules. A DM gets its own chat, and each Slack thread gets a separate one. Scheduled runs can post their results to Slack.
+Homebot Channels connects Slack and Feishu to native Paseo side chats. Each bot uses its existing Homebot memory, permissions and schedules. A DM gets its own chat, and each Slack thread gets a separate one. Scheduled runs can post their results to Slack. This page describes Slack; [Feishu](#feishu) says what is the same there and what is missing.
 
 ## How it works
 
@@ -18,6 +18,16 @@ Homebot Channels connects Slack to native Paseo side chats. Each bot uses its ex
 - **Files**: pictures you send are shown to the model; every file is saved under the bot folder's `inbox/slack/` (up to 8 files of 20 MB each per message) and listed for the chat.
 - **Workers**: when a chat hands work to a worker, the result is posted later in the same DM or thread, unless you typed in the Paseo app since.
 - **Sending**: bot chats get a `slack_send` tool to post a message or a file to the current conversation, the owner's DM, or a channel the bot was invited to. Only files inside the bot folder or the system temp folder can be sent; that guards against accidental uploads, not against a chat that can read a file and post its text.
+
+## Feishu
+
+So far you can talk to a bot in its Feishu DM. Groups, files and pictures in either direction, and results of scheduled runs do not work there yet.
+
+- Each bot gets its own Feishu app, created by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
+- DMs, threads in the DM, `stop`, `!new`, `!compact`, While busy, "⏸ Waiting for approval", worker results and the idle archive work as on Slack, in chats titled "[Feishu] DM - …" and "[Feishu] DM thread - …".
+- A quote reply stays in the DM's chat and brings the quoted message along; only a reply in a thread opens a chat of its own.
+- Answers are Markdown cards. The bot's marks are a typing face, a green check, a red cross and a grey crossed-out bell, for working, answered, failed and stopped.
+- A bot can be on Slack and Feishu at once, with separate chats. Everything goes back to the platform it was asked on.
 
 ## Scheduled runs
 
@@ -45,7 +55,7 @@ Requires Paseo 0.20.0 or later and the homebot plugin. Runs on the computer that
 ## Data and limits
 
 - Tokens are stored in this host's Paseo plugin settings only, never in the bot folder, logs or replies. Paseo apps connected to this host read and write those settings, so the tokens reach those apps too. Revoking the tokens in Slack is the real kill switch.
-- Owner messages, the history of threads the owner brings the bot into, owner files and the chats' replies pass between Slack and the bot's chats. Files are saved in the bot folder (`inbox/` is git-ignored). The bot's chats run on the harness its main chat uses (Claude Code, Codex, pi or Antigravity), so that harness's model provider receives these messages, pictures and thread history as part of the chat. The plugin itself talks only to Slack and the local Paseo daemon.
+- Owner messages, the history of threads the owner brings the bot into, owner files and the chats' replies pass between Slack and the bot's chats. Files are saved in the bot folder (`inbox/` is git-ignored). The bot's chats run on the harness its main chat uses (Claude Code, Codex, pi or Antigravity), so that harness's model provider receives these messages, pictures and thread history as part of the chat. The plugin itself talks only to Slack, Feishu and the local Paseo daemon.
 - Give each bot one host. A second computer connected to the same app gets a share of the messages; the screen warns when Slack reports another connection.
 - Messages sent while the computer is off for more than about five minutes are lost. A missing 👀 means "send it again".
 - Known limits: Slack message links are not read, and the DM chat's context is its own: it does not see what you discussed in the main chat beyond the bot's memory files. A Slack message redelivered after the plugin restarts is not answered twice, but can get its 👀 back. Voice clips are saved as files; the model cannot listen to them.
