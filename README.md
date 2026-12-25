@@ -6,7 +6,7 @@
 
 ## Install
 
-Requires Paseo 0.19.1 or later and the [homebot](https://github.com/wangfh5/paseo-homebot) plugin on the same host; install homebot first. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
+Requires Paseo 0.20.0 or later and the [homebot](https://github.com/wangfh5/paseo-homebot) plugin on the same host; install homebot first. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
 
 ```sh
 paseo plugin install git:wangfh5/paseo-homebot                            # if not installed yet
@@ -19,7 +19,7 @@ No build step and no runtime npm dependencies. Install it on the computer that r
 ## Set up a bot (about 3 minutes, per bot, on the computer that runs it)
 
 1. Make sure both `homebot` and this plugin are installed on that computer's Paseo (see Install).
-2. In the bot's workspace, open the **Bot** tab in the right-hand Explorer and press **Slack…** (or add the **Slack** tab from the Explorer's "+"). **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
+2. In the bot's workspace, press **Bot** in the header, then **Open** next to **Slack** in the panel. **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
 3. **New Slack app (the usual way):** tap **Open Slack with <bot>'s app**. Slack opens with everything filled in. Pick your workspace, then **Create**, **Install to Workspace**, **Allow**. If the browser is signed in to the wrong workspace, use **Copy manifest** and paste it under *Create New App › From a manifest*.
    Optional: **Save icon as PNG** (desktop and web app) saves the bot's icon as a 1024 px PNG for *Basic Information › Display Information › App icon*; Slack does not take SVG.
 4. Copy two tokens from the Slack app's pages into the card:
@@ -93,7 +93,7 @@ npm run test:unit
 npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5 (IT_MODEL overrides)
 ```
 
-The integration test needs the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.19.1) and Claude Code signed in on this computer: its turns are real and cost tokens. It installs homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
+The integration test needs the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. It installs homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
 It starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 

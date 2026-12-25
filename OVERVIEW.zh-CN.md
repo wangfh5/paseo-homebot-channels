@@ -30,7 +30,7 @@ Homebot Channels 把 Slack 消息转到 Paseo 原生次对话，沿用 bot 的�
 
 ## 设置
 
-1. Settings › Plugins › Homebot channels › Slack 列出本机上的 homebot bot。同样的卡片（针对一个 bot）就是该 bot Explorer 里的"Slack"页（homebot 的 Bot 页有一个"Slack…"按钮可以打开它）。
+1. Settings › Plugins › Homebot channels › Slack 列出本机上的 homebot bot。同样的卡片（针对一个 bot）就是该 bot Explorer 里的"Slack"页（homebot 的 Bot 页可以用 Slack › Open 打开它）。
 2. 用预填好的 manifest 链接创建应用（或复制 manifest），安装到你的 workspace，然后粘贴两个 token：Bot User OAuth Token（`xoxb-…`）和带 `connections:write` 的 App-Level Token（`xapp-…`）。
 3. "Verify & save"会检查两个 token 和应用的权限。缺少的权限会列出来，并给出要订阅的事件和能补上它们的 manifest 键。
 4. 在 Slack 里私信 bot，然后点"That's me"（同一个 workspace 的第二个 bot 会跳过这步）。
@@ -40,7 +40,7 @@ Homebot Channels 把 Slack 消息转到 Paseo 原生次对话，沿用 bot 的�
 
 应用申请 `chat:write`、`im:history`、`channels:history`、`groups:history`、`channels:read`、`groups:read`、`reactions:write`、`files:read` 和 `files:write`，并订阅 `message.im`、`message.channels` 和 `message.groups`。它没有斜杠命令，没有交互组件，也没有在未被邀请的频道发帖的权限。
 
-需要 Paseo 0.19.1 或更高版本，以及 homebot 插件。运行在托管 bot 的那台电脑上。
+需要 Paseo 0.20.0 或更高版本，以及 homebot 插件。运行在托管 bot 的那台电脑上。
 
 ## 数据与限制
 
