@@ -8,23 +8,26 @@ interface Mention {
   /** `@_user_1`: how the text refers to them. */
   key: string;
   name: string;
+  /** Their `open_id`: an event wraps it, a message read by ID does not. */
+  id?: string | { open_id?: string };
 }
+const openId = ({ id }: Mention) => (typeof id === "string" ? id : id?.open_id);
 
 /** What each part of a message that is not text shows as, by message type or rich-text tag. */
 const PLACEHOLDERS: Record<string, string> = { img: "[image]", interactive: "[card]", media: "[video]", merge_forward: "[forwarded messages]" };
 const placeholder = (type: string) => PLACEHOLDERS[type] ?? `[${type.replaceAll("_", " ")}]`;
 
-/** One element of a rich-text (`post`) message. `md` is Markdown as the sender typed it. */
-function postElement(e: { tag: string; text?: string; href?: string; user_id?: string; user_name?: string; emoji_type?: string }) {
+/** One element of a rich-text (`post`) message. `md` is Markdown as the sender typed it. `at` writes a mention. */
+function postElement(e: { tag: string; text?: string; href?: string; user_id?: string; user_name?: string; emoji_type?: string }, at: (id?: string, name?: string) => string) {
   switch (e.tag) {
     case "text":
       return e.text ?? "";
     case "md":
-      return (e.text ?? "").replace(/<at [^>]*>(.*?)<\/at>/g, "@$1").replace(/!\[[^\]]*\]\([^)]*\)/g, "[image]");
+      return (e.text ?? "").replace(/<at user_id="([^"]*)"[^>]*>(.*?)<\/at>/g, (_, id: string, name: string) => at(id, name)).replace(/!\[[^\]]*\]\([^)]*\)/g, "[image]");
     case "a":
       return e.text && e.text !== e.href ? `${e.text} (${e.href})` : (e.href ?? "");
     case "at":
-      return `@${e.user_name || e.user_id}`;
+      return at(e.user_id, e.user_name);
     case "emotion":
       return `:${e.emoji_type}:`;
     case "code_block":
@@ -42,8 +45,8 @@ function cardTexts(node: unknown): string[] {
   return Object.entries(node).flatMap(([key, value]) => (key === "content" && typeof value === "string" ? [value] : cardTexts(value)));
 }
 
-/** A message as plain text. Files and other types Feishu has show as a placeholder such as `[image]`. */
-export function messageText(type: string, content: string, mentions: Mention[] = []): string {
+/** A message as plain text, without mentions of `self`. Files and other types Feishu has show as a placeholder such as `[image]`. */
+export function messageText(type: string, content: string, mentions: Mention[] = [], self?: string): string {
   let body;
   try {
     body = JSON.parse(content);
@@ -51,12 +54,16 @@ export function messageText(type: string, content: string, mentions: Mention[] =
     // A recalled message's content is a plain sentence that says so.
     return content;
   }
-  const named = (text: string) => mentions.reduce((t, m) => t.replaceAll(new RegExp(`${m.key}(?!\\d)`, "g"), () => `@${m.name}`), text);
+  const at = (id?: string, name?: string) => {
+    const mention = mentions.find((m) => m.key === id || openId(m) === id);
+    return self && (id === self || (mention && openId(mention) === self)) ? "" : `@${mention?.name || name || id}`;
+  };
+  const named = (text: string) => mentions.reduce((t, m) => t.replaceAll(new RegExp(`${m.key}(?!\\d)`, "g"), () => at(m.key)), text);
   if (type === "text") return named(body.text ?? "").trim();
   if (type === "post") {
     // `content_v2` keeps lists and quotes that `content` flattens.
     const lines: Parameters<typeof postElement>[0][][] = body.content_v2 ?? body.content ?? [];
-    return named([body.title, ...lines.map((line) => line.map(postElement).join(""))].filter(Boolean).join("\n")).trim();
+    return named([body.title, ...lines.map((line) => line.map((e) => postElement(e, at)).join(""))].filter(Boolean).join("\n")).trim();
   }
   if (type === "interactive") return cardTexts(body).join("\n").trim() || placeholder(type);
   return body.file_name ? `[${type}: ${body.file_name}]` : placeholder(type);
@@ -80,14 +87,16 @@ export interface MessageEvent {
   };
 }
 
-/** A person's direct message to the bot; null for anything else. */
-export function parseEvent({ sender, message: m }: MessageEvent): IncomingMessage | null {
+/** A person's direct message to the bot, or a group message that mentions it (`self`, its `open_id`); null for anything else. */
+export function parseEvent({ sender, message: m }: MessageEvent, self?: string): IncomingMessage | null {
   const user = sender.sender_id?.open_id;
-  if (m.chat_type !== "p2p" || sender.sender_type !== "user" || !user) return null;
-  const text = messageText(m.message_type, m.content, m.mentions);
+  const dm = m.chat_type === "p2p";
+  const mentioned = !dm && !!self && !!m.mentions?.some((mention) => openId(mention) === self);
+  if (!(dm || mentioned) || sender.sender_type !== "user" || !user) return null;
+  const text = messageText(m.message_type, m.content, m.mentions, self);
   return {
     channel: m.chat_id,
-    dm: true,
+    dm,
     user,
     id: m.message_id,
     ts: String(Number(m.create_time) / 1000),
@@ -95,10 +104,11 @@ export function parseEvent({ sender, message: m }: MessageEvent): IncomingMessag
     threadId: m.thread_id ? (m.root_id ?? m.message_id) : undefined,
     quoteId: m.thread_id ? undefined : m.parent_id,
     text,
-    mentioned: false,
+    mentioned,
     underBotPost: false,
     files: [],
-    unsupported: !(m.message_type === "text" || m.message_type === "post") || !text.replace(/\[(image|video)\]/g, "").trim(),
+    // A mention alone is fine: it may be about the message it replies to.
+    unsupported: !(m.message_type === "text" || m.message_type === "post") || /^(\s*\[(image|video)\])+\s*$/.test(text),
   };
 }
 

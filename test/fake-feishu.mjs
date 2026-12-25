@@ -9,6 +9,10 @@ export const APP_ID = "cli_0123456789abcdef";
 export const APP_SECRET = "feishu-app-secret";
 export const CHAT = "oc_dm1";
 export const OWNER = "ou_owner";
+export const BOT = "ou_bot";
+export const GROUP = "oc_group";
+/** A group that does not support threads. */
+export const PLAIN_GROUP = "oc_plain";
 
 const Frame = protobuf.parse(`syntax = "proto2";
 message Header { required string key = 1; required string value = 2; }
@@ -52,15 +56,23 @@ export async function startFakeFeishu() {
       return ok({ URL: `ws://127.0.0.1:${server.address().port}/ws?device_id=1&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 1 } });
     }
     if (req.headers.authorization !== "Bearer t-fake") return refuse(99991663, "Invalid access token");
+    if (path === "bot/v3/info") return send({ code: 0, msg: "ok", bot: { open_id: BOT, app_name: "IT Bot" } });
+    if (path.startsWith("im/v1/chats/")) return path.endsWith(GROUP) ? ok({ name: "Lab" }) : refuse(232011, "Operator can NOT be out of the chat.");
     const [, , , id, what, reactionId] = path.split("/");
     if (!id && req.method === "GET") {
       const all = [...fake.messages.values()].filter((m) => m.thread_id === url.searchParams.get("container_id"));
+      if (all.some((m) => m.chat_id !== CHAT)) return refuse(230027, "Lack of necessary permissions, ext=need scope: im:message.group_msg");
       const from = Number(url.searchParams.get("page_token") ?? 0);
       const to = from + Number(url.searchParams.get("page_size"));
       return ok({ items: all.slice(from, to).map(item), has_more: to < all.length, page_token: String(to) });
     }
     if (id && !fake.messages.has(id)) return refuse(230011, "The message was withdrawn.");
-    if (id && !what) return ok({ items: [item(fake.messages.get(id))] });
+    if (id && !what) {
+      const m = fake.messages.get(id);
+      // From the documentation, not tried: reading a group message without the bot in it takes the same permission.
+      if (m.chat_id !== CHAT && m.sender.id !== APP_ID && !m.mentions) return refuse(230027, "Lack of necessary permissions, ext=need scope: im:message.group_msg");
+      return ok({ items: [item({ ...m, mentions: m.mentions?.map((x) => ({ ...x, id: x.id.open_id })) })] });
+    }
     if (what === "reactions") {
       const { reactions } = fake.messages.get(id);
       if (req.method === "DELETE") {
@@ -84,7 +96,8 @@ export async function startFakeFeishu() {
       }
     }
     const root = id && fake.messages.get(id);
-    const sent = store({ msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
+    if (body.reply_in_thread && root.chat_id === PLAIN_GROUP) return refuse(230071, "The group to which the message belongs does not support reply in thread.");
+    const sent = store({ chat_id: root?.chat_id ?? CHAT, msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
     if (root) Object.assign(sent, { root_id: id, parent_id: id, ...(body.reply_in_thread ? { thread_id: threadUnder(root) } : {}) });
     return ok(item(sent));
   });
@@ -103,13 +116,13 @@ export async function startFakeFeishu() {
   Object.assign(fake, {
     api: `http://127.0.0.1:${server.address().port}`,
     /** Delivers a stored message as an event; again for a duplicate. */
-    deliver(m, { chat_type = "p2p" } = {}) {
+    deliver(m, { chat_type = m.chat_id === CHAT ? "p2p" : "group" } = {}) {
       const event = {
         schema: "2.0",
         header: { event_id: `ev_${++seq}`, event_type: "im.message.receive_v1", create_time: String(Date.now()), token: "", app_id: APP_ID, tenant_key: "t" },
         event: {
           sender: { sender_id: { open_id: m.sender.id }, sender_type: "user", tenant_key: "t" },
-          message: { message_id: m.message_id, root_id: m.root_id, parent_id: m.parent_id, thread_id: m.thread_id, create_time: m.create_time, chat_id: m.chat_id, chat_type, message_type: m.msg_type, content: m.content },
+          message: { message_id: m.message_id, root_id: m.root_id, parent_id: m.parent_id, thread_id: m.thread_id, create_time: m.create_time, chat_id: m.chat_id, chat_type, message_type: m.msg_type, content: m.content, mentions: m.mentions },
         },
       };
       const headers = Object.entries({ type: "event", message_id: m.message_id, sum: "1", seq: "0", trace_id: "t", sent: String(Date.now()) }).map(([key, value]) => ({ key, value }));
@@ -132,13 +145,16 @@ export async function startFakeFeishu() {
       });
       return fake.deliver(m, { chat_type });
     },
-    /** What the bot sent since then: { id, type, text, thread } (`thread`: the message it hangs from). */
+    /** The owner @mentions the bot in a group. */
+    at: (text, { chat_id = GROUP, ...options } = {}) =>
+      fake.dm(`@_user_1 ${text}`, { chat_id, mentions: [{ key: "@_user_1", id: { open_id: BOT }, name: "IT Bot" }], ...options }),
+    /** What the bot sent since then: { id, chat, type, text, thread, reply } (`thread`: the message it hangs from; `reply`: that, or the message it quotes). */
     posts: (since = 0) =>
       [...fake.messages.values()]
         .filter((m) => m.at >= since && m.sender.id === APP_ID)
         .map((m) => {
           const content = JSON.parse(m.content);
-          return { id: m.message_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
+          return { id: m.message_id, chat: m.chat_id, reply: m.root_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
         }),
     marks: (m) => [...m.reactions.keys()],
     close: async () => {
