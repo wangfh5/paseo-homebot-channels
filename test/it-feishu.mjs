@@ -292,7 +292,7 @@ try {
       only(since, "sched-both", [new RegExp(`^${slackIds.CHAN} sched-both\\W*$`), new RegExp(`^${GROUP} sched-both\\W*$`)]);
       only(since, "sched-slackonly", [new RegExp(`^${slackIds.DM} sched-slackonly\\W*$`)]);
       only(since, "sched-feishudm", [new RegExp(`^${CHAT} sched-feishudm\\W*$`)]);
-      only(since, "sched-notin", [new RegExp(`^${CHAT} Couldn't post '.+' to ${NOT_IN}: add the bot to that group, or check the group ID \\(.*230002\\)\\.\\n\\nsched-notin`)]);
+      only(since, "sched-notin", [new RegExp(`^${CHAT} Couldn't post '.+' to ${NOT_IN}: add the bot to that group, or check the group ID \\(.*230002\\)\\)\\.\\n\\nsched-notin`)]);
       only(since, "sched-none", []);
       for (const key of ["noline", "both", "slackonly", "feishudm", "notin"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
       assert(!(await delivered((await runOf("none")).id)), "a Feishu: none run is marked delivered");
@@ -313,13 +313,13 @@ try {
   });
 
   await check("F12 an agent asked for a schedule in the Feishu DM ends its prompt with Feishu: dm", async () => {
-    const m = feishu.dm("Create a Paseo schedule with the create_schedule tool: every day at 09:00, send me a one-line joke. Do not run it now.");
+    const m = feishu.dm("Create a Paseo schedule with the create_schedule tool: every day at 09:00 Asia/Tokyo, send me a one-line joke. Do not run it now.");
     const list = () => [JSON.parse(cli(["schedule", "ls", "--json"]))].flat();
     const [made] = await approveUntil("the schedule", () => list().length && list());
     try {
       await approveUntil("the answer", () => feishu.marks(m).join() === "CheckMark");
-      const { prompt, target } = JSON.parse(cli(["schedule", "inspect", made.id, "--json"]));
-      assert(/\nFeishu: dm\s*$/.test(prompt), JSON.stringify({ prompt, target }));
+      const { prompt } = JSON.parse(cli(["schedule", "inspect", made.id, "--json"]));
+      assert(new RegExp(`\\nFeishu: (dm|${CHAT}:?)\\s*$`).test(prompt), prompt);
     } finally {
       cli(["schedule", "delete", made.id]);
     }

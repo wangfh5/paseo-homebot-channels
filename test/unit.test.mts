@@ -99,7 +99,7 @@ test("Slack: target line, titles, file names", () => {
   assert.equal(slackTarget("Do it.\nSlack: DM"), "dm");
   assert.equal(slackTarget("Do it. Slack: C0123 inline"), null);
   assert.equal(slackTarget("Slack: https://evil"), null);
-  assert.deepEqual(["Do it.\nFeishu: oc_0a1b", "x\nfeishu: DM ", "Feishu: none\nx", "x\nSlack: dm\nFeishu: dm"].map(feishuTarget), ["oc_0a1b", "dm", "none", "dm"]);
+  assert.deepEqual(["Do it.\nFeishu: oc_0a1b", "x\nfeishu: DM ", "Feishu: none\nx", "x\nSlack: dm\nFeishu: dm", "Feishu: oc_1:", "Feishu: oc_1:om_2"].map(feishuTarget), ["oc_0a1b", "dm", "none", "dm", "oc_1", "oc_1"]);
   assert.deepEqual(["Do it. Feishu: dm", "Feishu: ou_1", "Slack: dm"].map(feishuTarget), [null, null, null]);
   assert.equal(sideTitle("Slack", "#general", "  what   about\nthis "), "[Slack] #general - what about this");
   assert.equal(sideTitle("Slack", "#C01", "x".repeat(50)), `[Slack] #C01 - ${"x".repeat(40)}…`);
