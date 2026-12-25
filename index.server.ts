@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { archiveIdle, botIcon } from "./server/bots";
 import { botsOf, cancelSetup, disconnect, startSetup, stopSetups, testMessage as feishuTestMessage, update } from "./server/feishu/setup";
 import { capture, closeSelfConnection, currentHandle, onFirstHandle, selfConnectSoon } from "./server/handle";
+import { FEISHU } from "./server/feishu/text";
 import { registerHooks } from "./server/hooks";
 import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
 import { verify } from "./server/slack/api";
@@ -57,12 +58,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(feishuTestMessageRpc, ({ botId }) => feishuTestMessage(botId));
   registerHooks(server);
 
-  // Slack side chats idle past their bot's channels.archiveAfterHours (default 3 days) are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
+  // Side chats idle past their bot's channels.archiveAfterHours (default 3 days) are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
   const overrideMs = Number(process.env.HOMEBOT_CHANNELS_IDLE_MS) || undefined;
   const defaultIdleMs = 3 * 86_400_000;
   const sweep = setInterval(() => {
     const paseo = currentHandle();
-    if (paseo) archiveIdle(paseo, SLACK.source, defaultIdleMs, overrideMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
+    if (!paseo) return;
+    for (const { source } of [SLACK, FEISHU]) archiveIdle(paseo, source, defaultIdleMs, overrideMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
   }, Math.min(3_600_000, (overrideMs ?? defaultIdleMs) / 2));
 
   return () => {

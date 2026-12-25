@@ -3,7 +3,9 @@ import type { BotFeishu, FeishuBot, FeishuSettings } from "../../shared/contract
 import { type LiveBot, liveBots } from "../bots";
 import { type PaseoApi, callSelf } from "../handle";
 import { feishuConfig, feishuStatus, log } from "../router";
-import { lark, plainError, sendToUser, setupError } from "./api";
+import { welcome } from "../text";
+import { clientOptions, lark, plainError, setupError } from "./api";
+import { send } from "./platform";
 
 // Connecting a bot by QR code, and the other actions of its Feishu card. The settings hold the app secret, so they
 // are written here and never pass through the client.
@@ -86,7 +88,7 @@ export async function disconnect(botId: string) {
 async function tellOwner(botId: string, markdown: string) {
   const cfg = feishuConfig(botId);
   if (!cfg) throw new Error("Feishu is not connected for this bot on this host");
-  const dmChannelId = await sendToUser(cfg, cfg.ownerUserId, markdown);
+  const dmChannelId = await send(new (lark().Client)(clientOptions(cfg)), { user: cfg.ownerUserId }, markdown);
   if (dmChannelId !== cfg.dmChannelId) await save(botId, (current) => current && { ...current, dmChannelId });
 }
 
@@ -159,7 +161,7 @@ async function connect(bot: LiveBot, setup: Setup) {
   await save(bot.botId, () => cfg).catch((error) => {
     throw new Error(`Feishu created the app ${cfg.appId}, but it could not be saved (${plainError(error)}). Delete that app in Feishu's developer console and try again.`);
   });
-  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. It cannot answer messages here yet.`).catch((error) => {
+  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome("Feishu", bot.name)}`).catch((error) => {
     throw new Error(`Connected, but the first message to you failed. Try "Send test message". ${plainError(error)}`);
   });
 }

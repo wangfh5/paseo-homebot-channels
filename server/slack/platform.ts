@@ -1,5 +1,5 @@
 import type { BotSlack } from "../../shared/contract";
-import type { IncomingMessage, Mark, Platform } from "../platform";
+import type { FullPlatform, IncomingMessage, Mark } from "../platform";
 import { SlackError, channelName, download, finish, post, react, replies, upload } from "./api";
 import { SlackSocket } from "./socket";
 import { SLACK, normalize, slackTarget } from "./text";
@@ -9,7 +9,7 @@ type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type"
 };
 
 /** One bot's Slack app: its Socket Mode connection and the Web API calls the shared code needs. */
-export class SlackPlatform implements Platform {
+export class SlackPlatform implements FullPlatform {
   readonly source = SLACK.source;
   readonly name = SLACK.name;
   private readonly socket: SlackSocket;
@@ -27,6 +27,10 @@ export class SlackPlatform implements Platform {
       },
       onFatal,
     );
+  }
+
+  get account() {
+    return this.cfg.teamId;
   }
 
   get status() {
@@ -53,8 +57,9 @@ export class SlackPlatform implements Platform {
       channel: e.channel,
       dm: e.channel_type === "im",
       user: e.user,
+      id: e.ts,
       ts: e.ts,
-      threadTs: e.thread_ts,
+      threadId: e.thread_ts,
       text: normalize(e.text ?? "", botUserId),
       mentioned: (e.text ?? "").includes(`<@${botUserId}>`),
       underBotPost: e.parent_user_id === botUserId,
