@@ -48,7 +48,7 @@ Create bot schedules with a mode that does not stop for approval (`--mode auto` 
 
 ## Setup
 
-Feishu: press Feishu › Open in homebot's Bot tab, or open Settings › Plugins › Homebot channels › Feishu, press Get QR code on the bot's card, scan it with Feishu and confirm the new app. The bot then sends you a message. To use it in a group, add it there.
+Feishu: press Feishu › Open in homebot's Bot tab, or open Settings › Plugins › Homebot channels › Feishu, press Get QR code on the bot's card, scan it with Feishu and confirm the new app. The bot then sends you a message. To use it in a group, add it there. **Use existing app** connects an app you already have, unless something else is connected to it. **Save icon as PNG** saves the bot's icon for the app, which you add in Feishu's developer console.
 
 Slack:
 

@@ -48,7 +48,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 
 ## 设置
 
-飞书：在 homebot 的 Bot 页点 Feishu › Open，或打开 Settings › Plugins › Homebot channels › Feishu，在 bot 的卡片上点 Get QR code，用飞书扫码并确认新应用，bot 随后会给你发一条消息。要在群里用，把它加进群即可。
+飞书：在 homebot 的 Bot 页点 Feishu › Open，或打开 Settings › Plugins › Homebot channels › Feishu，在 bot 的卡片上点 Get QR code，用飞书扫码并确认新应用，bot 随后会给你发一条消息。要在群里用，把它加进群即可。已有飞书应用时改点 **Use existing app**，只要没有别的程序连着它。**Save icon as PNG** 会存下 bot 的图标，可以在飞书开发者后台设为应用图标。
 
 Slack：
 
@@ -68,6 +68,6 @@ Slack 应用申请 `chat:write`、`im:history`、`channels:history`、`groups:hi
 
 - Slack 的 token 和飞书的应用密钥只保存在本机的 Paseo 插件设置里，从不写进 bot 文件夹、日志或回复。连接到本机的 Paseo 应用会读写 Slack 的设置，所以 token 也会到达这些应用；飞书卡片则收不到密钥。在 Slack 里吊销 token，或在飞书开发者后台删除应用，才是真正的总开关。
 - 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 或飞书和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack、飞书以及本机 Paseo daemon 通信。
-- 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；Slack 报告有另一个连接时，Slack 界面会警告；飞书没有这种提示。
+- 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；有另一个连接时，Slack 和飞书界面都会警告。
 - 在 Slack 上，电脑关机超过约五分钟期间发来的消息会丢失。没有出现 👀 就意味着"请重发"。
 - 已知限制：不读取 Slack 消息链接；私信对话的上下文是它自己的：除了 bot 的记忆文件，它看不到你在主对话里聊过的内容。插件重启后 Slack 重新投递的消息不会被回答两次，但可能重新出现 👀。语音片段会保存为文件；模型听不到它们。

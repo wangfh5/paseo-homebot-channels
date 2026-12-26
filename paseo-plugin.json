@@ -3,6 +3,8 @@
   "name": "Homebot channels",
   "description": "Talk to your homebot bots from Slack and Feishu: DMs and threads get their own chats in the bot's workspace, scheduled runs post their results there, and the main chat stays yours. Requires the homebot plugin.",
   "media": [
+    "assets/feishu-setup.png",
+    "assets/feishu-connected.png",
     "assets/slack-connected.png",
     "assets/slack-setup.png"
   ],

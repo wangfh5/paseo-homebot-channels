@@ -57,6 +57,11 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner; messages from anyone else are dropped.
 4. Optional: Feishu does not take over the bot's icon. **Save icon as PNG** (desktop and web app) saves it; add it in Feishu's developer console, linked on the card, under *Credentials & Basic Info › App icon*.
 
+<p align="center">
+  <a href="assets/feishu-setup.png"><img src="assets/feishu-setup.png" alt="Feishu card for Researcher with the QR code to scan" width="380" align="middle"></a>
+  <a href="assets/feishu-connected.png"><img src="assets/feishu-connected.png" alt="Feishu settings for Atlas, connected, with While busy set to Steer" width="380" align="middle"></a>
+</p>
+
 To connect an app you already have, for example after **Disconnect**, press **Use existing app** instead and choose it after scanning; Feishu shows which permissions it adds. Do not take an app that another program or computer uses: one that is connected at that moment is refused, but one that is switched off cannot be told. If the bot sends its first message but never answers yours, open the app in Feishu's developer console and set *Events & Callbacks* to receive events through a long connection.
 
 - DM the bot: a separate "[Feishu] DM" chat in the bot's workspace answers. Reply **in a thread** under any message for a "[Feishu] DM thread" chat of its own that starts with that thread.
@@ -181,7 +186,6 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - In a Feishu group without threads the bot answers with a plain reply, and every @mention there gets a chat of its own.
 - If the message a Feishu thread hangs from was recalled, the reply there cannot be posted; it is in Paseo.
 - Connecting Feishu, and changing its settings, needs the daemon to listen on TCP, like the self-connect below.
-- The bot workspace has a "Feishu" Explorer tab, but homebot's Bot panel has no button for it yet; use the settings screen.
 - Self-connect needs the daemon to listen on TCP; it reads `paseo.pid` and `local-credential` from `PASEO_HOME`.
 
 ## License
