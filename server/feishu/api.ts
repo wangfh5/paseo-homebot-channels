@@ -1,7 +1,8 @@
 import type * as Lark from "@larksuiteoapi/node-sdk";
 import type { BotFeishu } from "../../shared/contract";
 
-// The official SDK, loaded on first use, and the API calls made with it.
+// The official SDK, loaded on first use, and what every API call needs. Only type imports from other files, so
+// `node --test` loads it.
 
 let sdk: typeof Lark | null = null;
 
@@ -10,6 +11,11 @@ export function lark() {
   if (!sdk) {
     (globalThis as { __dirname?: string }).__dirname ??= "/";
     sdk = require("@larksuiteoapi/node-sdk") as typeof Lark;
+    // It has no timeout of its own, and a request that hangs would hold up its conversation.
+    sdk.defaultHttpInstance.defaults.timeout = 30_000;
+    // Test only: a fake Feishu's address, which production daemons never set. Not a `domain`: the SDK takes its port for a path parameter.
+    const fake = process.env.HOMEBOT_CHANNELS_FEISHU_API;
+    if (fake) sdk.defaultHttpInstance.interceptors.request.use((req) => ({ ...req, url: req.url?.replace("https://open.feishu.cn", fake) }) as typeof req);
   }
   return sdk;
 }
@@ -40,15 +46,24 @@ export function setupError(error: unknown) {
   return plainError(error);
 }
 
-/** Sends Markdown to a person, which opens their DM with the bot, and returns the DM's `chat_id`. */
-export async function sendToUser(cfg: BotFeishu, openId: string, markdown: string): Promise<string> {
-  const card = { schema: "2.0", body: { elements: [{ tag: "markdown", content: markdown }] } };
-  const client = new (lark().Client)(clientOptions(cfg));
-  const res = await client.im.message
-    .create({ params: { receive_id_type: "open_id" }, data: { receive_id: openId, msg_type: "interactive", content: JSON.stringify(card) } })
-    .catch((error) => {
-      throw new Error(`Feishu refused the message: ${plainError(error)}`);
-    });
-  if (!res.data?.chat_id) throw new Error(`Feishu refused the message: ${res.msg} (${res.code})`);
-  return res.data.chat_id;
+/** A failed call, without the request. `code` is Feishu's own, or null when it did not answer. */
+export class FeishuError extends Error {
+  readonly code: number | null;
+  constructor(code: number | null, detail: string) {
+    super(`Feishu: ${detail}`);
+    this.code = code;
+  }
+}
+
+/** Too many requests: for the app, or for one chat (5 messages a second). */
+const RATE_LIMITS = [99991400, 230020];
+
+/** Runs one SDK call and returns its data. A rate limit is retried twice. */
+export async function call<T>(request: () => Promise<{ code?: number; msg?: string; data?: T }>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await request().catch((error) => ({ code: (error?.response?.data?.code as number | undefined) ?? null, msg: plainError(error), data: undefined }));
+    if (res.code === 0) return res.data as T;
+    if (attempt === 3 || !RATE_LIMITS.includes(res.code ?? 0)) throw new FeishuError(res.code ?? null, res.msg ?? "unknown error");
+    await new Promise((r) => setTimeout(r, attempt * 1000));
+  }
 }

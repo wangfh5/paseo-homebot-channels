@@ -1,0 +1,152 @@
+// Dev-only fake Feishu: the API calls the plugin makes plus the long connection, whose frames are protobuf. The plugin
+// reaches it through the test-only HOMEBOT_CHANNELS_FEISHU_API variable. Never talks to feishu.cn. What it refuses, and
+// the shape of its messages, was copied from the real API.
+import { createServer } from "node:http";
+import protobuf from "protobufjs";
+import { WebSocketServer } from "ws";
+
+export const APP_ID = "cli_0123456789abcdef";
+export const APP_SECRET = "feishu-app-secret";
+export const CHAT = "oc_dm1";
+export const OWNER = "ou_owner";
+
+const Frame = protobuf.parse(`syntax = "proto2";
+message Header { required string key = 1; required string value = 2; }
+message Frame { required uint64 SeqID = 1; required uint64 LogID = 2; required int32 service = 3; required int32 method = 4; repeated Header headers = 5; optional bytes payload = 8; }`).root.lookupType("Frame");
+
+export async function startFakeFeishu() {
+  let seq = 0;
+  const fake = {
+    /** Every message, the owner's and the bot's, oldest first. */
+    messages: new Map(),
+    /** Cards that were refused. */
+    refused: [],
+    /** Events the plugin acknowledged, by message ID, with the milliseconds it took. */
+    acks: new Map(),
+    sockets: new Set(),
+  };
+  const store = (m) => {
+    const id = `om_${String(++seq).padStart(6, "0")}`;
+    const now = Date.now();
+    fake.messages.set(id, { message_id: id, chat_id: CHAT, create_time: String(now), reactions: new Map(), at: now, ...m });
+    return fake.messages.get(id);
+  };
+  const threadUnder = (root) => (root.thread_id ??= `omt_${root.message_id}`);
+  const item = ({ reactions, at, content, sender, ...m }) => ({ ...m, body: { content }, sender });
+
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const url = new URL(req.url, "http://fake");
+    const path = url.pathname.replace("/open-apis/", "");
+    const send = (data, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    const ok = (data = {}) => send({ code: 0, msg: "success", data });
+    const refuse = (code, msg) => send({ code, msg }, 400);
+    if (path === "auth/v3/tenant_access_token/internal") return send({ code: 0, msg: "ok", tenant_access_token: "t-fake", expire: 7200 });
+    if (path === "/callback/ws/endpoint") {
+      if (body.AppSecret !== APP_SECRET) return send({ code: 10014, msg: "app secret invalid", data: {} });
+      return ok({ URL: `ws://127.0.0.1:${server.address().port}/ws?device_id=1&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 1 } });
+    }
+    if (req.headers.authorization !== "Bearer t-fake") return refuse(99991663, "Invalid access token");
+    const [, , , id, what, reactionId] = path.split("/");
+    if (!id && req.method === "GET") {
+      const all = [...fake.messages.values()].filter((m) => m.thread_id === url.searchParams.get("container_id"));
+      const from = Number(url.searchParams.get("page_token") ?? 0);
+      const to = from + Number(url.searchParams.get("page_size"));
+      return ok({ items: all.slice(from, to).map(item), has_more: to < all.length, page_token: String(to) });
+    }
+    if (id && !fake.messages.has(id)) return refuse(230011, "The message was withdrawn.");
+    if (id && !what) return ok({ items: [item(fake.messages.get(id))] });
+    if (what === "reactions") {
+      const { reactions } = fake.messages.get(id);
+      if (req.method === "DELETE") {
+        for (const [type, r] of reactions) if (r === reactionId) reactions.delete(type);
+        return ok();
+      }
+      const type = body.reaction_type.emoji_type;
+      if (!reactions.has(type)) reactions.set(type, `r${++seq}`);
+      return ok({ reaction_id: reactions.get(type) });
+    }
+    // Sending, or replying to a message.
+    if (body.msg_type === "interactive") {
+      const text = JSON.parse(body.content).body.elements[0].content;
+      const why =
+        Buffer.byteLength(body.content) > 30_000 ? "ErrCode: 200800; ErrMsg: create universal card fail"
+        : text.includes("REFUSE-CARD") ? "ErrCode: 200570; ErrMsg: card contains invalid image keys"
+        : null;
+      if (why) {
+        fake.refused.push(text);
+        return refuse(230099, `Failed to create card content, ext=${why}`);
+      }
+    }
+    const root = id && fake.messages.get(id);
+    const sent = store({ msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
+    if (root) Object.assign(sent, { root_id: id, parent_id: id, ...(body.reply_in_thread ? { thread_id: threadUnder(root) } : {}) });
+    return ok(item(sent));
+  });
+  const wss = new WebSocketServer({ server, path: "/ws" });
+  wss.on("connection", (ws) => {
+    fake.sockets.add(ws);
+    ws.on("close", () => fake.sockets.delete(ws));
+    ws.on("message", (data) => {
+      const { headers } = Frame.decode(data);
+      const { message_id: id, sent } = Object.fromEntries(headers.map((h) => [h.key, h.value]));
+      if (id) fake.acks.set(id, Date.now() - Number(sent));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+
+  Object.assign(fake, {
+    api: `http://127.0.0.1:${server.address().port}`,
+    /** Delivers a stored message as an event; again for a duplicate. */
+    deliver(m, { chat_type = "p2p" } = {}) {
+      const event = {
+        schema: "2.0",
+        header: { event_id: `ev_${++seq}`, event_type: "im.message.receive_v1", create_time: String(Date.now()), token: "", app_id: APP_ID, tenant_key: "t" },
+        event: {
+          sender: { sender_id: { open_id: m.sender.id }, sender_type: "user", tenant_key: "t" },
+          message: { message_id: m.message_id, root_id: m.root_id, parent_id: m.parent_id, thread_id: m.thread_id, create_time: m.create_time, chat_id: m.chat_id, chat_type, message_type: m.msg_type, content: m.content },
+        },
+      };
+      const headers = Object.entries({ type: "event", message_id: m.message_id, sum: "1", seq: "0", trace_id: "t", sent: String(Date.now()) }).map(([key, value]) => ({ key, value }));
+      const frame = Frame.encode({ SeqID: 1, LogID: 1, service: 1, method: 1, headers, payload: Buffer.from(JSON.stringify(event)) }).finish();
+      const [ws] = fake.sockets;
+      if (!ws) throw new Error("no long connection");
+      ws.send(frame);
+      return m;
+    },
+    /** A direct message from the owner. `thread` or `quote`: the message ID it replies to; `extra` overrides fields. */
+    dm(text, { thread, quote, chat_type, ...extra } = {}) {
+      const root = fake.messages.get(thread ?? quote);
+      const m = store({
+        msg_type: "text",
+        content: JSON.stringify({ text }),
+        sender: { id: OWNER, id_type: "open_id", sender_type: "user" },
+        ...(root ? { root_id: root.message_id, parent_id: root.message_id } : {}),
+        ...(thread ? { thread_id: threadUnder(root) } : {}),
+        ...extra,
+      });
+      return fake.deliver(m, { chat_type });
+    },
+    /** What the bot sent since then: { id, type, text, thread } (`thread`: the message it hangs from). */
+    posts: (since = 0) =>
+      [...fake.messages.values()]
+        .filter((m) => m.at >= since && m.sender.id === APP_ID)
+        .map((m) => {
+          const content = JSON.parse(m.content);
+          return { id: m.message_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
+        }),
+    marks: (m) => [...m.reactions.keys()],
+    close: async () => {
+      for (const ws of fake.sockets) ws.terminate();
+      wss.close();
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    },
+  });
+  return fake;
+}

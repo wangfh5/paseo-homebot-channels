@@ -1,8 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homebotOf } from "./bots";
 import { capture } from "./handle";
+import { FEISHU_NOTE } from "./feishu/agent";
 import { permissionBefore, turnAfter } from "./replies";
-import { isConfigured, sync } from "./router";
+import { configuredOn, sync } from "./router";
 import { SLACK_NOTE, slackSend } from "./slack/agent";
 
 /** A failing hook body is logged and changes nothing; a bot chat must never fail to open because of a chat platform. */
@@ -23,8 +24,14 @@ export function registerHooks(server: PluginServerContext) {
     safe("agent.open.before", async ({ request }, { paseo }) => {
       capture(paseo);
       const hb = homebotOf(request.metadata);
-      if (!hb || request.purpose === "history" || request.labels["paseo.parent-agent-id"] || !isConfigured(hb.botId)) return;
-      return { ...request, appendSystemPrompt: [...(request.appendSystemPrompt ?? []), SLACK_NOTE], tools: [...(request.tools ?? []), slackSend] };
+      if (!hb || request.purpose === "history" || request.labels["paseo.parent-agent-id"]) return;
+      const { slack, feishu } = configuredOn(hb.botId);
+      if (!slack && !feishu) return;
+      return {
+        ...request,
+        appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...(slack ? [SLACK_NOTE] : []), ...(feishu ? [FEISHU_NOTE] : [])],
+        tools: [...(request.tools ?? []), ...(slack ? [slackSend] : [])],
+      };
     }),
   );
 

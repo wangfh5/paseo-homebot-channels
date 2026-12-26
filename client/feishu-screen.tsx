@@ -140,7 +140,10 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
         onPress={run(() => disconnect({ botId }))}
       />
       <Note colors={colors}>
-        The bot cannot answer Feishu messages yet. Do not connect this app anywhere else: Feishu gives each message to only one of an app's connections.
+        {`DM ${bot.name} in Feishu to talk to it. Groups, files and pictures do not work yet.`}
+      </Note>
+      <Note colors={colors}>
+        Do not connect this app anywhere else: Feishu gives each message to only one of an app's connections.
       </Note>
       <View style={{ paddingHorizontal: 16, paddingBottom: 6 }}>
         <ExternalLink href={consoleUrl}>Open the app in Feishu's developer console</ExternalLink>

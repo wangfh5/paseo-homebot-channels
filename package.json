@@ -39,7 +39,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test:unit": "node --test test/unit.test.mts",
-    "test:it": "node test/it.mjs"
+    "test:it": "node test/it.mjs",
+    "test:it:feishu": "node test/it-feishu.mjs"
   },
   "devDependencies": {
     "@getpaseo/client": "0.20.0",

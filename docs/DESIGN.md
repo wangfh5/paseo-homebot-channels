@@ -4,7 +4,7 @@ This describes what the code does. Paseo 0.20.0. homebot needs no code change.
 
 ## 1. Summary
 
-1. One plugin, `homebot-channels`. Slack uses Node's global `WebSocket`, `fetch`, `FormData`, `Blob` and `node:crypto`; Feishu, which can only be connected so far (§3a), uses its official SDK.
+1. One plugin, `homebot-channels`. Slack uses Node's global `WebSocket`, `fetch`, `FormData`, `Blob` and `node:crypto`; Feishu uses its official SDK. Feishu works in the DM only so far; §3a says where it differs.
 2. One Slack app per bot, Socket Mode, two pasted tokens per host. The app is the binding; there is no binding table.
 3. Owner only. One Slack user, claimed with "That's me" (or a known or pasted member ID). Everyone else is dropped before any I/O.
 4. A top-level DM goes to its own chat, label key `slack:<team>:<botId>:<channel>:dm`, titled `[Slack] DM - first words`, looked up without archived chats: after 3 idle days or `!new` it is archived and the next DM opens a fresh one. The main chat never gets Slack messages. A thread, in a channel or the DM, goes to its own side chat titled `[Slack] #channel - first words` or `[Slack] DM thread - first words`, archived after 3 idle days and reopened natively by the next reply.
@@ -47,16 +47,22 @@ Tokens live in host-scoped plugin settings (`<paseoHome>/plugin-settings/homebot
 
 Scopes: `chat:write`, `im:history`, `channels:history`, `groups:history`, `channels:read`, `groups:read`, `reactions:write`, `files:read`, `files:write`. Events: `message.im`, `message.channels`, `message.groups`. Messages tab on and writable, interactivity off, Socket Mode on, no slash commands. `channels:read`/`groups:read` were added for side-chat titles (`conversations.info`); without them a title falls back to the channel ID. The bot username is the ASCII home-folder slug; the shown name is `homebot.json`'s name.
 
-## 3a. Feishu: connecting only
+## 3a. Feishu
 
-Everything outside this section describes Slack. A Feishu bot can be connected and can message its owner; incoming messages are logged by ID and type and dropped.
+Everything outside this section describes Slack. In a Feishu DM the shared code does the same (routing §4.2, chats §4.3, commands §4.6a, which turns post §5.1, ⏸ §5.4); this section lists the differences. Not there yet: group messages (logged by ID and dropped), files in either direction, a send tool, and scheduled runs, which look only at Slack.
 
 - **Setup.** `feishu.connect` starts the SDK's `registerApp` with `createOnly`, the bot's name, and every scope and event that chatting will need. The server keeps the attempt in memory; the card polls `feishu.bots` every 2 s and shows the QR code (a PNG drawn on the server, so React Native needs only `<Image>`), the link and the time left. Cancel, expiry, refusal and a plugin stop end the attempt. The person who scans becomes the owner (`open_id`); without an `open_id` nothing is saved.
 - **Settings** are a separate id, `feishu`, one app per bot: app ID, secret, `feishu` or `lark`, owner, DM channel, on/off, While busy. The SDK gives server code no way to write settings, so the server calls its own `settings.feishu.write` RPC over a short client connection to its own daemon (§4.7). It reads the settings that way before asking for a QR code, so that no app is created that could not be saved. The secret is in no result of the plugin's own Feishu RPCs, and the card never reads the settings directly.
 - **First message.** A Card JSON 2.0 markdown card to the owner's `open_id` opens the DM and returns its `chat_id`, saved as the DM channel. Send test message does the same, so it also repairs a missing channel.
 - **Connection.** The SDK's `WSClient` reconnects by itself; refused credentials show as an error with one notification. It is closed on stop, or it would keep the plugin process alive. The SDK gets a silent logger everywhere, because its own prints failed requests with the secret in them.
 - **Loading.** Paseo bundles server code into a scope without `__dirname`, which the SDK reads while loading: `lark()` sets a placeholder, then requires it. Paseo runs `npm ci --omit=dev` on install because of `build` in `paseo-plugin.json`.
-- `running` in `server/router.ts` holds one connection per platform and bot. Replies, schedules and the agent note use only the Slack one.
+- **Messages in.** `im.message.receive_v1` is parsed and handed over without waiting, since Feishu sends an event again when it is not acknowledged within 3 seconds; duplicates are told by `message_id`. Only `p2p` messages from a user count, and only the owner's pass. `text` and `post` become plain text (`content_v2` of a `post` keeps the Markdown that `content` flattens); everything else shows as a placeholder such as `[image]`, and a message with nothing else is answered with "I can only read text in Feishu so far…".
+- **IDs and times.** On Slack `ts` is both the message's ID and its time. Feishu's IDs (`om_…`) are not times, so `IncomingMessage` and the frame have both `id` and `ts` (seconds). The frame writes `id` only when it differs, which keeps Slack's frames as they were: `<channel source="feishu" place="dm" thread="oc_…:om_…" ts="1733390911.456" id="om_…" sender="owner">`. homebot's memory tidy-up relies on `source` being first and the `<context>` block following the opening line.
+- **Threads and quotes.** Only `thread_id` marks a thread; its key and the reply target are `root_id`, the message it hangs from. A quote reply has a `parent_id` but no `thread_id`: it stays in the DM's chat, with the quoted message (up to 20,000 characters) as `<context note="the message this one replies to: …">`. Both are read with `card_msg_content_type=user_card_content`, the only form that returns the Markdown of the bot's own cards.
+- **Label key:** `feishu:<app ID>:<botId>:<chat_id>:dm`, or the root's `om_…` for a thread.
+- **Messages out.** Card JSON 2.0 with one markdown element; `im.message.reply` with `reply_in_thread` for a thread. Tried on the real API: a card takes 29 KB (9,800 Chinese characters) but not 45 KB, five tables in total but not six, and no picture that was not uploaded. So: at most two cards of 9,000 characters, further tables as code blocks, pictures as links, `<at>` and `<person>` defused (an unknown ID is refused, `all` would ping). When Feishu still refuses a card, the same text goes out as a plain text message. When it does not answer at all, nothing is sent again, since the card may have arrived. Rate limits (99991400, 230020) are retried twice.
+- **Marks:** `Typing`, then `CheckMark`, `CrossMark` or `GeneralDoNotDisturb`. Removing a reaction takes its ID; adding the same one again returns it, so no ID is kept.
+- **Two platforms, one bot.** `running` in `server/router.ts` holds one connection per platform and bot. A frame's `source` picks the connection its reply, marks and ⏸ line go to, and the one a worker's result follows. `homebotDelivered` is decided once per turn over all of the bot's connections. An agent gets a note per connected platform; `slack_send` and scheduled runs use the Slack connection.
 
 ## 4. Inbound
 
@@ -213,20 +219,21 @@ Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.
 
 ## 8. Files
 
-Routing, session commands, idle archiving and replies do not call Slack: they go through `Platform` (`server/platform.ts`), one object per connected bot. It holds the connection and its settings, hands over messages people wrote, already as plain text (§4.1 steps 1–3), and posts, sets status reactions, reads a thread, names a channel, uploads, parses a schedule prompt's target line and explains a refused post. Its `source` ("slack") goes into frames, labels, message IDs and the inbox folder; its `name` ("Slack") into titles and texts. `SlackPlatform` is the only full implementation; `FeishuPlatform` implements only `Connection`, its connecting part. `sync` in `server/router.ts` creates both directly; there is no registry.
+Routing, session commands, idle archiving and replies call neither Slack nor Feishu: they go through `Platform` (`server/platform.ts`), one object per connected bot. It holds the connection and its settings, hands over messages people wrote, already as plain text (§4.1 steps 1–3), and posts, sets status reactions, reads a thread or a quoted message and names a channel. `FullPlatform` adds what only Slack does so far: opening a DM by member ID, uploading, parsing a schedule prompt's target line and explaining a refused post. Its `source` ("slack") goes into frames, labels, message IDs and the inbox folder; its `name` ("Slack") into titles and texts. `SlackPlatform` is a `FullPlatform`, `FeishuPlatform` a `Platform`. `sync` in `server/router.ts` creates both directly; there is no registry.
 
 | File | Content |
 | --- | --- |
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
 | `server/router.ts` | connectors, owner gate, routing, session commands, files in, sending to chats; Slack's RPCs |
 | `server/replies.ts` | which turns post and where, scheduled delivery, worker results, ⏸ lines; the destination and file checks of `slack_send` |
-| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `Connection` is the part that only connects |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `FullPlatform` adds what only Slack does so far |
 | `server/bots.ts` | homebot's data, side-chat lookup/creation/idle archive, turns and worker notices |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured, or a self-connection |
 | `server/hooks.ts` | `agent.open.before` (note + tool), `turn.after`, `permission.before`, workspace changes |
-| `server/feishu/platform.ts`, `server/feishu/setup.ts`, `server/feishu/api.ts` | the long connection; QR setup and settings; SDK loading and sending |
-| `server/slack/platform.ts` | `SlackPlatform`, the one `Platform`: which events are messages, and Slack's side of each operation |
+| `server/feishu/platform.ts`, `server/feishu/text.ts` | the long connection, sending, reactions, threads and quotes; pure helpers for the message formats |
+| `server/feishu/setup.ts`, `server/feishu/api.ts`, `server/feishu/agent.ts` | QR setup and settings; SDK loading and calls; the Feishu note |
+| `server/slack/platform.ts` | `SlackPlatform`, the one `FullPlatform`: which events are messages, and Slack's side of each operation |
 | `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send` |
 | `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API (post, reactions, replies, info, download, upload, Verify); Socket Mode |
@@ -234,4 +241,4 @@ Routing, session commands, idle archiving and replies do not call Slack: they go
 | `client/slack-screen.tsx` | the settings screen and the Explorer tab |
 | `client/feishu-screen.tsx`, `client/common.tsx` | the same for Feishu; what both screens share |
 | `client/web.ts` | web only: the icon PNG download |
-| `test/` | unit tests, fake Slack, isolated-daemon integration test |
+| `test/` | unit tests, fake Slack and Feishu, an isolated-daemon integration test for each |

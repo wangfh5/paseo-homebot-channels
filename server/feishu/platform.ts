@@ -1,29 +1,68 @@
-import type { WSClient } from "@larksuiteoapi/node-sdk";
+import type { Client, WSClient } from "@larksuiteoapi/node-sdk";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
-import type { Connection } from "../platform";
-import { clientOptions, lark } from "./api";
+import type { IncomingMessage, Mark, Platform } from "../platform";
+import { chunk } from "../text";
+import { type FeishuError, call, clientOptions, lark } from "./api";
+import { FEISHU, cardMarkdown, messageText, neutralize, parseEvent } from "./text";
 
-/** One bot's Feishu app: its long connection. Messages are only logged, by ID and type, and dropped. */
-export class FeishuPlatform implements Connection {
-  readonly source = "feishu";
-  readonly name = "Feishu";
-  private client: WSClient | null = null;
+const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
+
+/** A card holds about 30 KB: this many Chinese characters, with room for the JSON around them. */
+const MAX_CARD = 9000;
+
+type Item = NonNullable<NonNullable<Awaited<ReturnType<Client["im"]["message"]["list"]>>["data"]>["items"]>[number];
+
+/** Where a message goes: a chat, a person's DM, or the thread under a message. */
+type Target = { chat: string } | { user: string } | { thread: string };
+
+/** Sends one Markdown card, or `markdown` as plain text when Feishu refuses the card. Returns the `chat_id` it went to. */
+export async function send(client: Client, to: Target, markdown: string): Promise<string> {
+  const post = (msg_type: string, content: object) => {
+    const data = { msg_type, content: JSON.stringify(content) };
+    return call<{ chat_id?: string }>(() =>
+      "thread" in to
+        ? client.im.message.reply({ path: { message_id: to.thread }, data: { ...data, reply_in_thread: true } })
+        : client.im.message.create({ params: { receive_id_type: "chat" in to ? "chat_id" : "open_id" }, data: { ...data, receive_id: "chat" in to ? to.chat : to.user } }),
+    );
+  };
+  const sent = await post("interactive", { schema: "2.0", body: { elements: [{ tag: "markdown", content: cardMarkdown(markdown) }] } }).catch((error: FeishuError) => {
+    // No answer: the card may have arrived.
+    if (error.code === null) throw error;
+    console.log("[channels:feishu] card refused, sending plain text:", error.message);
+    return post("text", { text: markdown });
+  });
+  return sent.chat_id!;
+}
+
+/** One bot's Feishu app: its long connection and the API calls the shared code needs. */
+export class FeishuPlatform implements Platform {
+  readonly source = FEISHU.source;
+  readonly name = FEISHU.name;
+  private readonly client: Client;
+  private socket: WSClient | null = null;
   private failure: string | null = null;
 
   constructor(
     public cfg: BotFeishu,
+    private readonly onMessage: (message: IncomingMessage) => void,
     private readonly onFatal: (detail: string) => void,
-  ) {}
+  ) {
+    this.client = new (lark().Client)(clientOptions(cfg));
+  }
+
+  get account() {
+    return this.cfg.appId;
+  }
 
   get status(): ConnectorStatus {
     if (this.failure) return { state: "error", detail: this.failure };
-    if (!this.client) return { state: "off" };
-    return { state: this.client.getConnectionStatus().state === "connected" ? "on" : "connecting" };
+    if (!this.socket) return { state: "off" };
+    return { state: this.socket.getConnectionStatus().state === "connected" ? "on" : "connecting" };
   }
 
   start() {
     const options = clientOptions(this.cfg);
-    this.client = new (lark().WSClient)({
+    this.socket = new (lark().WSClient)({
       ...options,
       handshakeTimeoutMs: 15_000,
       // Seconds to wait for the answer to a ping: a socket that died while the computer slept is replaced.
@@ -36,15 +75,80 @@ export class FeishuPlatform implements Connection {
       },
     });
     const eventDispatcher = new (lark().EventDispatcher)({ logger: options.logger }).register({
-      "im.message.receive_v1": ({ message }) =>
-        console.log(`[channels:feishu] dropped message ${message.message_id} (${message.message_type}, ${message.chat_type} ${message.chat_id})`),
+      // Returns at once: Feishu sends an event again when it is not acknowledged within 3 seconds.
+      "im.message.receive_v1": (event) => {
+        const message = parseEvent(event);
+        if (message) this.onMessage(message);
+        else console.log(`[channels:feishu] dropped message ${event.message.message_id} (${event.message.message_type}, ${event.message.chat_type} ${event.message.chat_id})`);
+      },
     });
-    void this.client.start({ eventDispatcher });
+    void this.socket.start({ eventDispatcher });
   }
 
   stop() {
     // An open socket would keep the plugin process from ending.
-    this.client?.close({ force: true });
-    this.client = null;
+    this.socket?.close({ force: true });
+    this.socket = null;
+  }
+
+  async post(channel: string, markdown: string, threadId?: string) {
+    for (const part of chunk(neutralize(markdown), MAX_CARD)) await send(this.client, threadId ? { thread: threadId } : { chat: channel }, part);
+  }
+
+  async mark(_channel: string, id: string, mark: Mark) {
+    const { messageReaction } = this.client.im;
+    const add = (emoji_type: string) => call(() => messageReaction.create({ path: { message_id: id }, data: { reaction_type: { emoji_type } } }));
+    if (mark !== "seen") {
+      // Removing takes the reaction's ID, which adding the same one again returns.
+      await add(MARKS.seen)
+        .then((seen) => call(() => messageReaction.delete({ path: { message_id: id, reaction_id: seen.reaction_id! } })))
+        .catch(() => {});
+    }
+    await add(MARKS[mark]);
+  }
+
+  async earlier(_channel: string, rootId: string, beforeId: string) {
+    const thread = (await this.get(rootId))?.thread_id;
+    if (!thread) return [];
+    const items: Item[] = [];
+    let page_token: string | undefined;
+    // At most 1,000 messages, as on Slack.
+    for (let page = 0; page < 20; page++) {
+      const res = await call(() =>
+        this.client.im.message.list({
+          params: { container_id_type: "thread", container_id: thread, sort_type: "ByCreateTimeAsc", page_size: 50, page_token, card_msg_content_type: "user_card_content" },
+        }),
+      );
+      for (const item of res.items ?? []) {
+        if (item.message_id === beforeId) return items.map((m) => this.read(m));
+        items.push(item);
+      }
+      page_token = res.has_more ? res.page_token : undefined;
+      if (!page_token) break;
+    }
+    return items.map((m) => this.read(m));
+  }
+
+  async quoted(id: string) {
+    const item = await this.get(id);
+    if (!item) throw new Error("no such message");
+    return this.read(item);
+  }
+
+  /** Group messages are dropped so far, so nothing asks for a name. */
+  async channelName(channel: string) {
+    return channel;
+  }
+
+  /** `user_card_content`: the bot's own replies are cards, and only this returns their Markdown. */
+  private async get(id: string): Promise<Item | undefined> {
+    return (await call(() => this.client.im.message.get({ path: { message_id: id }, params: { card_msg_content_type: "user_card_content" } }))).items?.[0];
+  }
+
+  /** `from`: this bot ("bot"), the owner, another app, or a person's `open_id`. */
+  private read({ sender, msg_type, body, mentions }: Item) {
+    const id = sender?.id ?? "someone";
+    const from = id === this.cfg.appId ? "bot" : id === this.cfg.ownerUserId ? "owner" : sender?.sender_type === "app" ? `app ${id}` : id;
+    return { from, text: messageText(msg_type ?? "", body?.content ?? "", mentions) };
   }
 }

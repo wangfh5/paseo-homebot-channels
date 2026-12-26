@@ -5,15 +5,15 @@ import type { BotFeishu, BotSlack, ConnectorStatus, FeishuSettings, SlackSetting
 import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
 import { FeishuPlatform } from "./feishu/platform";
 import { type PaseoApi, currentHandle } from "./handle";
-import type { Connection, IncomingMessage, Platform } from "./platform";
+import type { ConnectionSettings, FullPlatform, IncomingMessage, Platform } from "./platform";
 import { SlackPlatform } from "./slack/platform";
-import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
+import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, welcome, wrap } from "./text";
 
 // Which connectors run, the owner gate, and routing: top-level DMs go to their own DM chat (never the main chat),
 // each thread (in the DM or a channel) to its own side chat. `sync` runs both platforms' connections; the
 // RPCs here are Slack's (Feishu's are in feishu/setup.ts). From "inbound" on, everything goes through `Platform`.
 
-export interface Running<P extends Connection = Platform> {
+export interface Running<P extends Platform = Platform> {
   bot: LiveBot;
   /** The connection, with its settings in `platform.cfg`. */
   platform: P;
@@ -27,7 +27,7 @@ export interface Running<P extends Connection = Platform> {
 const settings: { slack: SlackSettings | null; feishu: FeishuSettings | null } = { slack: null, feishu: null };
 let notifications: PluginNotifications | null = null;
 /** The connections, by platform and bot: a bot may have one on each. */
-const running = { slack: new Map<string, Running>(), feishu: new Map<string, Running<Connection>>() };
+const running = { slack: new Map<string, Running<FullPlatform>>(), feishu: new Map<string, Running>() };
 
 export const log = (...args: unknown[]) => console.log("[channels]", ...args);
 
@@ -37,7 +37,7 @@ export function setNotifications(n: PluginNotifications) {
 
 const lastNotified = new Map<string, number>();
 /** At most one Paseo notification per connection and subject per hour (the SDK key dedupes for 60 s only). */
-export function notifyOnce(run: Running<Connection>, subject: string, body: string) {
+export function notifyOnce(run: Running, subject: string, body: string) {
   const key = `${run.platform.source}:${run.bot.botId}:${subject}`;
   if (Date.now() - (lastNotified.get(key) ?? 0) < 3_600_000) return;
   lastNotified.set(key, Date.now());
@@ -66,13 +66,13 @@ export function sync() {
     const paseo = currentHandle();
     if (!paseo) return;
     const live = new Map((await liveBots(paseo)).map((b) => [b.botId, b]));
-    const fatal = (run: Running<Connection>) => (detail: string) => notifyOnce(run, "fatal", `${run.bot.name}: ${detail}`);
+    const fatal = (run: Running) => (detail: string) => notifyOnce(run, "fatal", `${run.bot.name}: ${detail}`);
     syncPlatform("Slack", running.slack, settings.slack?.bots ?? {}, live, slackKey, (cfg, run) => new SlackPlatform(cfg, (message) => inbound(run, message), fatal(run)));
-    syncPlatform("Feishu", running.feishu, settings.feishu?.bots ?? {}, live, feishuKey, (cfg, run) => new FeishuPlatform(cfg, fatal(run)));
+    syncPlatform("Feishu", running.feishu, settings.feishu?.bots ?? {}, live, feishuKey, (cfg, run) => new FeishuPlatform(cfg, (message) => inbound(run, message), fatal(run)));
   });
 }
 
-function syncPlatform<Cfg extends { enabled: boolean }, P extends Connection>(
+function syncPlatform<Cfg extends ConnectionSettings & { enabled: boolean }, P extends Platform>(
   name: string,
   running: Map<string, Running<P>>,
   bots: Record<string, Cfg>,
@@ -117,8 +117,8 @@ export async function botList(paseo: PaseoApi) {
   });
 }
 
-/** Slack is set up and on for this bot on this host: its chats get the Slack note. */
-export const isConfigured = (botId: string) => !!settings.slack?.bots[botId]?.enabled;
+/** The platforms set up and on for this bot on this host: its chats get their notes. */
+export const configuredOn = (botId: string) => ({ slack: !!settings.slack?.bots[botId]?.enabled, feishu: !!settings.feishu?.bots[botId]?.enabled });
 
 function mustRun(botId: string) {
   const run = running.slack.get(botId);
@@ -129,7 +129,7 @@ function mustRun(botId: string) {
 /** "That's me": posts to the user, which opens the DM, and returns its channel for the settings. */
 export async function link(botId: string, userId: string) {
   const run = mustRun(botId);
-  const dmChannelId = await run.platform.openDm(userId, `Linked. DM me anytime; I answer from a "[Slack] DM" chat in ${run.bot.name}'s workspace in Paseo, and a thread gets a chat of its own. Send !new to start over, !compact to shrink a long chat, stop to end a reply.`);
+  const dmChannelId = await run.platform.openDm(userId, `Linked. ${welcome("Slack", run.bot.name)}`);
   run.claim = null;
   return { dmChannelId };
 }
@@ -184,19 +184,18 @@ function inbound(run: Running, e: IncomingMessage) {
     return;
   }
   if (e.user !== cfg.ownerUserId) return log(`dropped a message from ${e.user}, who is not the owner`);
-  if (!firstTime(seen, `${run.bot.botId}:${e.channel}:${e.ts}`)) return log(`duplicate ${name} event ignored`);
-  inOrder(`${run.bot.botId}:${e.channel}:${e.threadTs ?? (e.dm ? "" : e.ts)}`, () => deliver(run, e));
+  if (!firstTime(seen, `${run.bot.botId}:${e.channel}:${e.id}`)) return log(`duplicate ${name} event ignored`);
+  inOrder(`${run.bot.botId}:${e.channel}:${e.threadId ?? (e.dm ? "" : e.id)}`, () => deliver(run, e));
 }
 
 async function deliver(run: Running, e: IncomingMessage) {
   const paseo = currentHandle();
   if (!paseo) return log("no Paseo connection yet; message dropped");
   const { platform } = run;
-  const { source, name } = platform;
-  const { teamId } = platform.cfg;
+  const { source, name, account } = platform;
   const { dm, mentioned, text } = e;
-  const rootTs = e.threadTs ?? e.ts;
-  const inThread = rootTs !== e.ts;
+  const rootId = e.threadId ?? e.id;
+  const inThread = rootId !== e.id;
   let target: string | null;
   let context: string | undefined;
   let create: { key: string; title: string } | null = null;
@@ -206,37 +205,43 @@ async function deliver(run: Running, e: IncomingMessage) {
   if (dm && !inThread) {
     // Top-level DMs have their own chat, apart from the main chat. Once archived (idle, or !new) it stays in
     // History, and the next DM opens a fresh one.
-    key = `${source}:${teamId}:${run.bot.botId}:${e.channel}:dm`;
+    key = `${source}:${account}:${run.bot.botId}:${e.channel}:dm`;
     target = await sideChatFor(paseo, key, false);
     if (!target && !command) create = { key, title: sideTitle(name, "DM", text) };
   } else {
     // A thread, in the DM or a channel: its bound side chat, else a new one. In a channel only when the bot is
     // mentioned or the thread is under its post; every thread in the DM is the owner talking to the bot.
     if (!dm && !inThread && !mentioned) return;
-    key = `${source}:${teamId}:${run.bot.botId}:${e.channel}:${rootTs}`;
+    key = `${source}:${account}:${run.bot.botId}:${e.channel}:${rootId}`;
     target = await sideChatFor(paseo, key);
     if (!target && !dm && !mentioned && !e.underBotPost) return;
     if (!target && !command) {
-      const earlier = inThread ? await platform.earlier(e.channel, rootTs, e.ts) : [];
+      const earlier = inThread ? await platform.earlier(e.channel, rootId, e.id).catch((error) => (log("thread not read:", String(error)), [])) : [];
       if (earlier.length) context = threadHistory(earlier);
       create = { key, title: sideTitle(name, dm ? "DM thread" : `#${await platform.channelName(e.channel)}`, text) };
     }
   }
   if (command) return runCommand(run, e, command, target, dm && !inThread, key);
 
-  // 👀 first: a fast turn's ✅ must not land before it.
-  await platform.mark(e.channel, e.ts, "seen");
+  if (e.unsupported) {
+    await platform.post(e.channel, `I can only read text in ${name} so far. Files, pictures and other kinds of messages are not supported yet.`, dm ? e.threadId : rootId);
+    return;
+  }
+  // 👀 first: a fast turn's ✅ must not land before it. A message without its mark still goes through.
+  await platform.mark(e.channel, e.id, "seen").catch((error) => log("reaction failed:", String(error)));
   const files = await saveFiles(run, e);
   const frame = wrap(platform, {
     place: dm ? "dm" : "channel",
     // Where the reply goes: a top-level DM stays top-level; a channel message always gets a thread.
-    thread: `${e.channel}:${dm ? (e.threadTs ?? "") : rootTs}`,
+    thread: `${e.channel}:${dm ? (e.threadId ?? "") : rootId}`,
+    id: e.id,
     ts: e.ts,
     late: lateness(e.ts),
     text: [text, ...files.lines].filter(Boolean).join("\n"),
     context,
+    quote: e.quoteId && (await quote(platform, e.quoteId)),
   });
-  const messageId = uuidv5(`${source}:${teamId}:${e.channel}:${e.ts}`);
+  const messageId = uuidv5(`${source}:${account}:${e.channel}:${e.id}`);
   try {
     if (create) target = await createSideChat(paseo, run.bot, { source, ...create, frame, messageId, images: files.images });
     else
@@ -251,9 +256,15 @@ async function deliver(run: Running, e: IncomingMessage) {
   } catch (error) {
     if (/agent_request_key_conflict/.test(String(error))) return log(`duplicate ${name} message refused by Paseo`);
     console.error("[channels] delivery to the chat failed:", String(error));
-    await platform.post(e.channel, "Not delivered; see the Paseo plugin log.", dm ? e.threadTs : rootTs).catch(() => {});
-    await platform.mark(e.channel, e.ts, "failed");
+    await platform.post(e.channel, "Not delivered; see the Paseo plugin log.", dm ? e.threadId : rootId).catch(() => {});
+    await platform.mark(e.channel, e.id, "failed");
   }
+}
+
+/** The message the owner replies to, up to 20,000 characters: a long list must be there whole. */
+async function quote(platform: Platform, id: string) {
+  const message = await platform.quoted?.(id).catch((error) => log("quoted message not read:", String(error)));
+  return message ? threadHistory([message], 1, 20_000, 20_000) : "(this message could not be read)";
 }
 
 /** Whether the chat's harness offers a slash command (`compact` on Claude Code, Codex, pi and Antigravity). */
@@ -289,9 +300,9 @@ async function compactionAfter(agentId: string): Promise<{ preTokens?: number }>
 async function runCommand(run: Running, e: IncomingMessage, command: SessionCommand, target: string | null, dmChat: boolean, key: string) {
   const paseo = currentHandle()!;
   const { platform } = run;
-  const threadTs = e.threadTs ?? (dmChat ? undefined : e.ts);
+  const threadId = e.threadId ?? (dmChat ? undefined : e.id);
   const verb = command === "new" ? "start over" : "compact";
-  await platform.mark(e.channel, e.ts, "seen");
+  await platform.mark(e.channel, e.id, "seen").catch((error) => log("reaction failed:", String(error)));
   let text: string;
   let mark: "done" | "failed" = "done";
   try {
@@ -319,8 +330,8 @@ async function runCommand(run: Running, e: IncomingMessage, command: SessionComm
     text = `❌ Couldn't ${verb}: ${String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 200)}`;
     mark = "failed";
   }
-  await platform.post(e.channel, text, threadTs).catch((error) => log("command reply failed:", String(error)));
-  await platform.mark(e.channel, e.ts, mark).catch((error) => log("reaction failed:", String(error)));
+  await platform.post(e.channel, text, threadId).catch((error) => log("command reply failed:", String(error)));
+  await platform.mark(e.channel, e.id, mark).catch((error) => log("reaction failed:", String(error)));
 }
 
 const MAX_FILE = 20 * 1024 * 1024;
@@ -353,8 +364,14 @@ async function saveFiles(run: Running, e: IncomingMessage) {
   return { lines, images };
 }
 
-/** The Slack connection of the bot an agent belongs to; workers (an agent with a parent) never post. */
-export function runFor(agent: PluginHookAgent) {
+/** The connections of the bot an agent belongs to; none for workers (an agent with a parent), which never post. */
+export function runsFor(agent: PluginHookAgent): Running[] {
   const hb = homebotOf(agent.metadata);
-  return hb && !agent.parentAgentId ? running.slack.get(hb.botId) : undefined;
+  if (!hb || agent.parentAgentId) return [];
+  return [running.slack.get(hb.botId), running.feishu.get(hb.botId)].filter((run) => !!run);
+}
+
+/** Its Slack connection, for scheduled runs and `slack_send`. */
+export function slackRunFor(agent: PluginHookAgent) {
+  return runsFor(agent).length ? running.slack.get(homebotOf(agent.metadata)!.botId) : undefined;
 }
