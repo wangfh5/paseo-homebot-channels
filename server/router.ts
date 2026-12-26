@@ -27,7 +27,7 @@ export interface Running<P extends Platform = Platform> {
 const settings: { slack: SlackSettings | null; feishu: FeishuSettings | null } = { slack: null, feishu: null };
 let notifications: PluginNotifications | null = null;
 /** The connections, by platform and bot: a bot may have one on each. */
-const running = { slack: new Map<string, Running<SlackPlatform>>(), feishu: new Map<string, Running>() };
+const running = { slack: new Map<string, Running<SlackPlatform>>(), feishu: new Map<string, Running<FeishuPlatform>>() };
 
 export const log = (...args: unknown[]) => console.log("[channels]", ...args);
 
@@ -52,7 +52,12 @@ export function setSettings(next: Partial<typeof settings>) {
 export const anyConfigured = () => [settings.slack, settings.feishu].some((s) => Object.values(s?.bots ?? {}).some((b) => b.enabled));
 
 export const feishuConfig = (botId: string): BotFeishu | undefined => settings.feishu?.bots[botId];
-export const feishuStatus = (botId: string): ConnectorStatus => running.feishu.get(botId)?.platform.status ?? { state: "off" };
+/** For the card, which shows a warning when something else is connected to the app. */
+export function feishuStatus(botId: string): ConnectorStatus {
+  const platform = running.feishu.get(botId)?.platform;
+  platform?.checkConnections();
+  return platform?.status ?? { state: "off" };
+}
 
 const slackKey = (cfg: BotSlack) => JSON.stringify([cfg.enabled, cfg.botToken, cfg.appToken, cfg.appId, cfg.botUserId]);
 const feishuKey = (cfg: BotFeishu) => JSON.stringify([cfg.appId, cfg.appSecret, cfg.brand]);

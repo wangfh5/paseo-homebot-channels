@@ -1,7 +1,7 @@
 // Integration test for Feishu DMs, groups and scheduled runs, with one bot on Feishu and Slack at once: an isolated Paseo
 // daemon (homes under
 // <tmp>/hbc-itf-*) with homebot and this plugin, driven through the two fakes. Never touches ~/.paseo, feishu.cn or
-// slack.com. Usage: node test/it-feishu.mjs
+// slack.com. Usage: node test/it-feishu.mjs, or both halves at once with IT_PART=1 and IT_PART=2
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -46,7 +46,11 @@ const assert = (ok, msg) => {
   if (!ok) throw new Error(msg);
 };
 const results = [];
+// IT_PART=1 or 2 runs a part of the checks, so that both can run at once: 2 has Slack too and the scheduled runs.
+const PART_2 = /^F(9|10|17|18|19|20) /;
+const { IT_PART } = process.env;
 async function check(name, fn) {
+  if (IT_PART && !name.startsWith("F0 ") && PART_2.test(name) !== (IT_PART === "2")) return;
   const t = Date.now();
   try {
     await fn();
@@ -109,6 +113,7 @@ try {
     const { home } = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot;
     const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
     writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, model: MODEL } }, null, 2));
+    writeFileSync(`${home}/笔记.txt`, "notes body");
     await saveBot("feishu", { enabled: true, activeTurnBehavior: "steer", appId: APP_ID, appSecret: APP_SECRET, brand: "feishu", ownerUserId: OWNER, dmChannelId: CHAT });
   });
 
@@ -257,12 +262,21 @@ try {
   async function withRuns(prompts, fn) {
     const { home } = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot;
     const ids = {};
+    const runOf = async (key) => (await paseo.agents.list({ filter: { labels: { "paseo.schedule-id": ids[key] }, includeArchived: true } })).entries[0]?.agent;
     try {
       for (const [key, prompt] of Object.entries(prompts)) {
         const out = JSON.parse(cli(["schedule", "create", "--name", key, "--cwd", home, "--provider", `claude/${MODEL}`, "--mode", "auto", "--every", "24h", "--run-now", "--json", prompt]));
         ids[key] = out.id ?? out.schedule?.id;
       }
-      await fn(async (key) => (await paseo.agents.list({ filter: { labels: { "paseo.schedule-id": ids[key] }, includeArchived: true } })).entries[0]?.agent);
+      await fn(runOf);
+    } catch (error) {
+      for (const key of Object.keys(ids)) {
+        const run = await runOf(key);
+        const said = run && (await paseo.agents.ref(run.id).timeline.refetch({ direction: "tail", limit: 200 })).entries.filter((e) => e.item.type === "assistant_message").map((e) => e.item.text.slice(0, 200));
+        console.log(`run ${key}: ${run?.status ?? "none"} ${JSON.stringify(said)}`);
+      }
+      console.log("posts:", JSON.stringify(allPosts(0).slice(-12).map((p) => p.slice(0, 200))));
+      throw error;
     } finally {
       for (const id of Object.values(ids)) cli(["schedule", "delete", id]);
     }
@@ -371,7 +385,6 @@ try {
   await check("F14 feishu_send: a file outside the bot home is refused; a picture and a file reach the DM and a thread, and NO_REPLY stays silent", async () => {
     const dir = await home();
     writeFileSync(`${dir}/chart.png`, png(64, 64, [20, 200, 20]));
-    writeFileSync(`${dir}/笔记.txt`, "notes body");
     writeFileSync(`${ROOT}/outside.txt`, "secret");
     const since = Date.now();
     const m = feishu.dm(
@@ -498,6 +511,39 @@ try {
     });
   });
 
+  await check("F21 setup: a new app by QR code; an existing one unless another bot or program is on it, which the card also reports later", async () => {
+    // Made like a real one: the SDK does not connect with an ID of another form.
+    const SECOND_APP = "cli_fedcba9876543210";
+    const { botId } = await rpc("homebot", "bot.create", { name: "IT Second", parent: `${ROOT}/bots` });
+    const card = async () => (await rpc("homebot-channels", "feishu.bots")).find((b) => b.botId === botId);
+    const scan = async (existing, client_id) => {
+      const since = Date.now();
+      feishu.scan = null;
+      await rpc("homebot-channels", "feishu.connect", { botId, existing });
+      const { url } = await until("the QR code", async () => (await card()).setup?.code, 10_000);
+      const asked = new URL(url).searchParams;
+      assert(asked.get("createOnly") === (existing ? null : "true") && asked.get("name") === (existing ? null : "IT Second") && asked.get("addons"), url);
+      feishu.scan = { client_id, client_secret: APP_SECRET, user_info: { open_id: OWNER, tenant_brand: "feishu" } };
+      await until("the setup's end", async () => !(await card()).setup, 20_000);
+      return { ...(await card()), posts: feishu.posts(since).map((p) => p.text) };
+    };
+    const refused = async (client_id, why) => {
+      const { settings, error, posts } = await scan(true, client_id);
+      assert(!settings && why.test(error) && !posts.length, JSON.stringify([settings, error, posts]));
+    };
+    await refused(APP_ID, /already connected to IT Bot/);
+    await refused(SECOND_APP, /Another program or computer is connected/);
+    for (const existing of [false, true]) {
+      feishu.online = existing ? 0 : 1;
+      const { settings, error, posts } = await scan(existing, SECOND_APP);
+      assert(settings?.appId === SECOND_APP && !error && posts.length === 1 && /You are its owner/.test(posts[0]), JSON.stringify([settings, error, posts]));
+      await until("the second bot on", () => feishu.sockets.size === 2, 10_000);
+      feishu.online = 2;
+      if (existing) await until("the warning", async () => /Another program/.test((await card()).status.warning), 45_000);
+      await rpc("homebot-channels", "feishu.disconnect", { botId });
+      await until("the second bot off", () => feishu.sockets.size === 1, 10_000);
+    }
+  });
   await check("F16 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");

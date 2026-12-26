@@ -23,7 +23,7 @@ Homebot Channels connects Slack and Feishu to native Paseo side chats. Each bot 
 
 You can talk to a bot in its Feishu DM and @mention it in groups, and send files and pictures both ways. It works as on Slack, except for the following.
 
-- Each bot gets its own Feishu app, created by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
+- Each bot gets its own Feishu app, created (or chosen, if you have one) by scanning a QR code; whoever scans is the owner. It connects over a long connection, so the computer needs no public address.
 - DMs, threads in the DM, `stop`, `!new`, `!compact`, While busy, "⏸ Waiting for approval", worker results and the idle archive work as on Slack, in chats titled "[Feishu] DM - …" and "[Feishu] DM thread - …".
 - A quote reply stays in the DM's chat and brings the quoted message along; only a reply in a thread opens a chat of its own.
 - **Groups**: when the owner @mentions the bot, it answers in a thread under that message, from a chat titled "[Feishu] #group name - …". Each further message needs an @mention too, also inside the thread, because Feishu passes on nothing else. Of what others wrote, the bot gets at most the message you reply to or the first message of a thread; reading more takes a sensitive permission that the plugin does not ask for.
@@ -68,6 +68,6 @@ Requires Paseo 0.20.0 or later and the homebot plugin. Runs on the computer that
 
 - Slack tokens and the Feishu app secret are stored in this host's Paseo plugin settings only, never in the bot folder, logs or replies. Paseo apps connected to this host read and write the Slack settings, so the tokens reach those apps too; the Feishu card never receives the secret. Revoking the tokens in Slack, or deleting the app in Feishu's developer console, is the real kill switch.
 - Owner messages, the history of threads the owner brings the bot into, owner files and the chats' replies pass between Slack or Feishu and the bot's chats. Files are saved in the bot folder (`inbox/` is git-ignored). The bot's chats run on the harness its main chat uses (Claude Code, Codex, pi or Antigravity), so that harness's model provider receives these messages, pictures and thread history as part of the chat. The plugin itself talks only to Slack, Feishu and the local Paseo daemon.
-- Give each bot one host. A second computer connected to the same app gets a share of the messages; the Slack screen warns when Slack reports another connection; Feishu gives no such warning.
+- Give each bot one host. A second computer connected to the same app gets a share of the messages; the Slack and Feishu screens warn when there is another connection.
 - On Slack, messages sent while the computer is off for more than about five minutes are lost. A missing 👀 means "send it again".
 - Known limits: Slack message links are not read, and the DM chat's context is its own: it does not see what you discussed in the main chat beyond the bot's memory files. A Slack message redelivered after the plugin restarts is not answered twice, but can get its 👀 back. Voice clips are saved as files; the model cannot listen to them.
