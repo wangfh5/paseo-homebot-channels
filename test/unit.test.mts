@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { channelArchiveMs, isNotice, steeredBefore } from "../server/bots.ts";
+import { channelArchiveMs, isNotice, lastAssistantText, steeredBefore } from "../server/bots.ts";
 import { CUT_NOTE, appIdOf, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, neutralize, normalize, resolveActiveTurnBehavior, safeName, sideTitle, slackTarget, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
 test("frames escape the body and parse back only real headers", () => {
@@ -127,4 +127,12 @@ test("a turn right after a steered one answers its last message", () => {
   assert.equal(steeredBefore([...steered, e("t3", "assistant_message", "task done")], "t3"), null);
   assert.equal(steeredBefore(steered.slice(1), "t2"), null);
   assert.equal(steeredBefore(steered, "t1"), null);
+});
+
+test("a reply that a steered message cut in two is posted whole", () => {
+  const said = (text: string, messageId?: string) => ({ turnId: "t1", item: { type: "assistant_message", text, messageId } }) as never;
+  const asked = { turnId: "t1", item: { type: "user_message", text: "and this?" } } as never;
+  assert.equal(lastAssistantText([asked, said("Let me look.", "m1"), said("- start ov", "m2"), asked, said("er\n- stop", "m2")]), "- start over\n- stop");
+  assert.equal(lastAssistantText([said("one"), asked, said("two")]), "two");
+  assert.equal(lastAssistantText([asked]), null);
 });
