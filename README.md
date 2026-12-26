@@ -4,6 +4,8 @@
 
 [Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
+![One bot, in Slack and Feishu: DMs and threads get their own chats in the bot's workspace beside the main chat, schedules can post to either or both, and every chat shares its soul, skills and memory](assets/promo/cover.png)
+
 ## Install
 
 Requires Paseo 0.20.0 or later and the [homebot](https://github.com/wangfh5/paseo-homebot) plugin on the same host; install homebot first. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
