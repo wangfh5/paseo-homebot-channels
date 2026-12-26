@@ -173,6 +173,28 @@ test("Feishu events: only people's direct messages; a thread is told by thread_i
   assert.ok(!unsupported("post", { content: [[{ tag: "text", text: "see" }, { tag: "img", image_key: "img_1" }]] }));
 });
 
+test("Feishu groups: only messages that mention the bot, without that mention", () => {
+  const bot = { key: "@_user_1", name: "Bot", id: { open_id: "ou_bot" } };
+  const ann = { key: "@_user_2", name: "Bot2", id: { open_id: "ou_ann" } };
+  const group = (content: object, mentions?: object[], more: object = {}) =>
+    parseEvent(feishuEvent({ chat_type: "group", content: JSON.stringify(content), mentions, ...more } as never), "ou_bot");
+  const top = group({ text: "@_user_1 ask @_user_2" }, [bot, ann])!;
+  assert.deepEqual([top.dm, top.mentioned, top.text, top.threadId, top.unsupported], [false, true, "ask @Bot2", undefined, false]);
+  assert.equal(group({ text: "hi" }), null);
+  assert.equal(group({ text: "@_user_2 hi" }, [ann]), null);
+  assert.equal(group({ text: "@_all hi" }, [{ key: "@_all", name: "all", id: { open_id: "" } }]), null);
+  assert.equal(parseEvent(feishuEvent({ chat_type: "group", mentions: [bot] })), null);
+  assert.equal(group({ text: "@_user_1 more" }, [bot], { thread_id: "omt_1", root_id: "om_0", parent_id: "om_0" })!.threadId, "om_0");
+  // The first message of a topic group's thread has a thread, but no root.
+  assert.equal(group({ text: "@_user_1 new" }, [bot], { thread_id: "omt_1" })!.threadId, "om_1");
+  const alone = group({ text: "@_user_1" }, [bot], { root_id: "om_0", parent_id: "om_0" })!;
+  assert.deepEqual([alone.text, alone.quoteId, alone.unsupported], ["", "om_0", false]);
+  const post = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "text", text: " see" }], [{ tag: "md", text: '- <at user_id="ou_bot">Bot</at> <at user_id="ou_ann"></at>' }]] };
+  assert.equal(group(post, [bot, ann], { message_type: "post" })!.text, "see\n-  @Bot2");
+  const picture = { content: [[{ tag: "at", user_id: "@_user_1", user_name: "Bot" }, { tag: "img", image_key: "k" }]] };
+  assert.equal(group(picture, [bot], { message_type: "post" })!.unsupported, true);
+});
+
 test("Feishu message text: mentions, rich text, placeholders, cards", () => {
   const people = Array.from({ length: 10 }, (_, i) => ({ key: `@_user_${i + 1}`, name: `P${i + 1}` }));
   assert.equal(messageText("text", '{"text":"@_user_1 ask @_user_10"}', people), "@P1 ask @P10");

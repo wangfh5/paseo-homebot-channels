@@ -1,4 +1,4 @@
-// Integration test for Feishu DMs, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
+// Integration test for Feishu DMs and groups, with one bot on Feishu and Slack at once: an isolated Paseo daemon (homes under
 // <tmp>/hbc-itf-*) with homebot and this plugin, driven through the two fakes. Never touches ~/.paseo, feishu.cn or
 // slack.com. Usage: node test/it-feishu.mjs
 import { execFileSync } from "node:child_process";
@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_ID, APP_SECRET, CHAT, OWNER, startFakeFeishu } from "./fake-feishu.mjs";
+import { APP_ID, APP_SECRET, CHAT, GROUP, OWNER, PLAIN_GROUP, startFakeFeishu } from "./fake-feishu.mjs";
 import * as slackIds from "./fake-slack.mjs";
 
 const PLUGIN = resolve(import.meta.dirname, "..");
@@ -74,9 +74,9 @@ async function saveBot(platform, cfg) {
   assert(res.status === "saved", `settings not saved: ${JSON.stringify(res)}`);
   await until(`${platform} on`, async () => (await rpc("homebot-channels", `${platform}.bots`))[0]?.status.state === "on", 20_000);
 }
-/** The chats bound to a conversation of the DM, newest first; live ones only unless `archived`. */
-const chats = async (end, archived = false) =>
-  (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `feishu:${APP_ID}:${bot.botId}:${CHAT}:${end}` }, includeArchived: archived } })).entries.map((e) => e.agent);
+/** The chats bound to a conversation of the DM, or of a group, newest first; live ones only unless `archived`. */
+const chats = async (end, archived = false, channel = CHAT) =>
+  (await paseo.agents.list({ filter: { labels: { "homebot-channels.thread": `feishu:${APP_ID}:${bot.botId}:${channel}:${end}` }, includeArchived: archived } })).entries.map((e) => e.agent);
 const userMessages = async (agentId) =>
   (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200 })).entries.filter((e) => e.item.type === "user_message").map((e) => e.item.text);
 const delivered = async (agentId) => (await paseo.agents.ref(agentId).refresh()).agent.metadata?.homebotDelivered === true;
@@ -128,7 +128,7 @@ try {
     assert(await delivered(chat.id), "not marked delivered");
   });
 
-  await check("F2 a duplicate event gives one turn; strangers, groups and files start none", async () => {
+  await check("F2 a duplicate event gives one turn; strangers, group messages without an @ and files start none", async () => {
     const [chat] = await chats("dm");
     const since = Date.now();
     const m = feishu.dm("Reply with exactly once and nothing else.");
@@ -137,7 +137,9 @@ try {
     feishu.deliver(m);
     const dropped = [
       feishu.dm("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
-      feishu.dm("Reply exactly group", { chat_type: "group", chat_id: "oc_group" }),
+      feishu.dm("Reply exactly group", { chat_id: GROUP }),
+      feishu.dm("@_user_1 Reply exactly other", { chat_id: GROUP, mentions: [{ key: "@_user_1", id: { open_id: "ou_other" }, name: "Other" }] }),
+      feishu.at("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
       feishu.dm("", { msg_type: "image", content: '{"image_key":"img_1"}' }),
     ];
     await sleep(5000);
@@ -260,7 +262,43 @@ try {
     }
   });
 
-  await check("F11 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
+  await check("F11 group: an @mention starts a thread with its own chat; the next one there reaches the same chat", async () => {
+    const since = Date.now();
+    const m = feishu.at("Reply with exactly grouped and nothing else.");
+    await marked(m, "CheckMark");
+    const [chat, extra] = await chats(m.message_id, false, GROUP);
+    assert(chat && !extra && chat.title.startsWith("[Feishu] #Lab - Reply with"), chat?.title);
+    const [frame] = await userMessages(chat.id);
+    assert(frame.includes(`place="channel" thread="${GROUP}:${m.message_id}"`) && frame.includes('sender="owner">\nReply with'), frame);
+    const more = feishu.at("Reply with exactly again and nothing else.", { thread: m.message_id });
+    await marked(more, "CheckMark");
+    assert((await userMessages(chat.id)).length === 2, "the @mention in the thread went elsewhere");
+    feishu.dm("Reply with exactly silent", { chat_id: GROUP, thread: m.message_id });
+    await sleep(3000);
+    const posts = feishu.posts(since);
+    assert(posts.length === 2 && posts.every((p) => p.chat === GROUP && p.thread === m.message_id) && /grouped/i.test(posts[0].text) && /again/i.test(posts[1].text), JSON.stringify(posts));
+  });
+
+  await check("F12 group: someone else's thread brings what can be read of it; no threads, a plain reply", async () => {
+    const stranger = { id: "ou_stranger", id_type: "open_id", sender_type: "user" };
+    const readable = feishu.at("the code is blue-42", { sender: stranger });
+    const m = feishu.at("Which code does the first message of this thread give? Reply with the code only.", { thread: readable.message_id });
+    await marked(m, "CheckMark");
+    const [chat] = await chats(readable.message_id, false, GROUP);
+    const [frame] = await userMessages(chat.id);
+    assert(/<context note="earlier messages in this Feishu thread[^\n]*\n\[ou_stranger\] @IT Bot the code is blue-42\n<\/context>/.test(frame), frame);
+    assert(/blue-42/.test(feishu.posts().at(-1).text), feishu.posts().at(-1).text);
+    const hidden = feishu.dm("not for the bot", { chat_id: GROUP, sender: stranger });
+    const n = feishu.at("Reply with exactly unseen and nothing else.", { thread: hidden.message_id });
+    await marked(n, "CheckMark");
+    assert(feishu.posts().at(-1).thread === hidden.message_id, JSON.stringify(feishu.posts().at(-1)));
+    const plain = feishu.at("Reply with exactly plain and nothing else.", { chat_id: PLAIN_GROUP });
+    await marked(plain, "CheckMark");
+    const post = feishu.posts().at(-1);
+    assert(post.chat === PLAIN_GROUP && !post.thread && post.reply === plain.message_id && post.type === "interactive" && /plain/i.test(post.text), JSON.stringify(post));
+  });
+
+  await check("F13 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");
     await client.close();
