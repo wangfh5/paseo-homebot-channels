@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { channelArchiveMs, isNotice, steeredBefore } from "../server/bots.ts";
+import { channelArchiveMs, isNotice, lastAssistantText, steeredBefore } from "../server/bots.ts";
 import { plainError, setupError } from "../server/feishu/api.ts";
 import { SLACK, appIdOf, neutralize, normalize, slackTarget } from "../server/slack/text.ts";
 import { CUT_NOTE, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, resolveActiveTurnBehavior, safeName, sideTitle, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
@@ -152,4 +152,12 @@ test("Feishu failures become one line without the request, which carries the app
   assert.match(setupError({ code: "expired_token", description: "Polling timed out" }), /QR code expired/);
   assert.match(setupError({ code: "access_denied", description: "x" }), /not approved/);
   assert.equal(setupError({ code: "server_error", description: "try later" }), "try later");
+});
+
+test("a reply that a steered message cut in two is posted whole", () => {
+  const said = (text: string, messageId?: string) => ({ turnId: "t1", item: { type: "assistant_message", text, messageId } }) as never;
+  const asked = { turnId: "t1", item: { type: "user_message", text: "and this?" } } as never;
+  assert.equal(lastAssistantText([asked, said("Let me look.", "m1"), said("- start ov", "m2"), asked, said("er\n- stop", "m2")]), "- start over\n- stop");
+  assert.equal(lastAssistantText([said("one"), asked, said("two")]), "two");
+  assert.equal(lastAssistantText([asked]), null);
 });
