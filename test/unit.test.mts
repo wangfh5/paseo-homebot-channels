@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { channelArchiveMs, isNotice, steeredBefore } from "../server/bots.ts";
+import { channelArchiveMs, isNotice, lastAssistantText, steeredBefore } from "../server/bots.ts";
 import { call, plainError, setupError } from "../server/feishu/api.ts";
 import { FEISHU, type MessageEvent, cardMarkdown, messageText, neutralize as neutralizeFeishu, parseEvent } from "../server/feishu/text.ts";
 import { SLACK, appIdOf, neutralize, normalize, slackTarget } from "../server/slack/text.ts";
@@ -258,4 +258,12 @@ test("a Feishu rate limit is retried, another refusal is not", async () => {
     (error: Error & { code: unknown }) => error.code === 230099 && error.message === "Feishu: bad card (230099)",
   );
   assert.equal(calls, 3);
+});
+
+test("a reply that a steered message cut in two is posted whole", () => {
+  const said = (text: string, messageId?: string) => ({ turnId: "t1", item: { type: "assistant_message", text, messageId } }) as never;
+  const asked = { turnId: "t1", item: { type: "user_message", text: "and this?" } } as never;
+  assert.equal(lastAssistantText([asked, said("Let me look.", "m1"), said("- start ov", "m2"), asked, said("er\n- stop", "m2")]), "- start over\n- stop");
+  assert.equal(lastAssistantText([said("one"), asked, said("two")]), "two");
+  assert.equal(lastAssistantText([asked]), null);
 });

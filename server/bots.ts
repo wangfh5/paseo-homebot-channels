@@ -210,7 +210,10 @@ export function steeredBefore(entries: TurnEntry[], turnId: string) {
   return texts.length > 1 ? texts.at(-1)! : null;
 }
 
+/** The last assistant message. One that a steered-in message cut in two is in the timeline as two entries with the same id. */
 export function lastAssistantText(items: TurnEntry[]) {
-  const last = items.findLast((e) => e.item.type === "assistant_message")?.item;
-  return last?.type === "assistant_message" ? last.text : null;
+  const said = items.flatMap((e) => (e.item.type === "assistant_message" ? [e.item] : []));
+  const last = said.at(-1);
+  if (!last?.messageId) return last?.text ?? null;
+  return said.filter((m) => m.messageId === last.messageId).map((m) => m.text).join("");
 }
