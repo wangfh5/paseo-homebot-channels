@@ -4,6 +4,7 @@ import { capture, closeSelfConnection, currentHandle, onFirstHandle, selfConnect
 import { registerHooks } from "./server/hooks";
 import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
 import { verify } from "./server/slack/api";
+import { SLACK } from "./server/slack/text";
 import { botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "./shared/contract";
 
 export default function contribute(server: PluginServerContext) {
@@ -32,7 +33,7 @@ export default function contribute(server: PluginServerContext) {
   const defaultIdleMs = 3 * 86_400_000;
   const sweep = setInterval(() => {
     const paseo = currentHandle();
-    if (paseo) archiveIdle(paseo, defaultIdleMs, overrideMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
+    if (paseo) archiveIdle(paseo, SLACK.source, defaultIdleMs, overrideMs).catch((error) => console.error("[channels] idle archive failed:", String(error)));
   }, Math.min(3_600_000, (overrideMs ?? defaultIdleMs) / 2));
 
   return () => {

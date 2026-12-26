@@ -70,12 +70,16 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 | Path | Content |
 | --- | --- |
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
-| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in |
-| `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines; `slack_send` |
+| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's settings and RPCs |
+| `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
 | `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
-| `server/text.ts` | pure helpers: normalize, frame, thread history, `Slack:` parser, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
+| `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
 | `server/hooks.ts` | `agent.open.before` (note and `slack_send`), `turn.after`, `permission.before`, workspace changes |
+| `server/slack/platform.ts` | `SlackPlatform`, the one `Platform`: which events are messages, and Slack's side of each operation |
+| `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send` |
+| `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API calls (posts, reactions, threads, files, Verify); one Socket Mode connection |
 | `shared/contract.ts`, `shared/manifest.ts` | settings schema and RPCs; the app manifest and scopes |
 | `client/slack-screen.tsx` | Settings › Plugins › Homebot channels › Slack, and the Explorer "Slack" tab of a bot workspace |
