@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { channelArchiveMs, isNotice, lastAssistantText, steeredBefore } from "../server/bots.ts";
 import { call, plainError, setupError } from "../server/feishu/api.ts";
-import { FEISHU, type MessageEvent, cardMarkdown, isPicture, messageText, neutralize as neutralizeFeishu, parseEvent as parseFeishu, pictureType, resources } from "../server/feishu/text.ts";
+import { FEISHU, type MessageEvent, cardMarkdown, feishuTarget, isPicture, messageText, neutralize as neutralizeFeishu, parseEvent as parseFeishu, pictureType, resources } from "../server/feishu/text.ts";
 import { SLACK, appIdOf, neutralize, normalize, slackTarget } from "../server/slack/text.ts";
 import { CUT_NOTE, byPlatform, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, resolveActiveTurnBehavior, safeName, sideTitle, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
@@ -97,8 +97,10 @@ test("Slack: target line, titles, file names", () => {
   assert.equal(slackTarget("Slack: #papers\nDo it."), "#papers");
   assert.equal(slackTarget("Do it.\nslack: NONE "), "none");
   assert.equal(slackTarget("Do it.\nSlack: DM"), "dm");
-  assert.equal(slackTarget("Do it. Slack: C0123 inline"), "dm");
-  assert.equal(slackTarget("Slack: https://evil"), "dm");
+  assert.equal(slackTarget("Do it. Slack: C0123 inline"), null);
+  assert.equal(slackTarget("Slack: https://evil"), null);
+  assert.deepEqual(["Do it.\nFeishu: oc_0a1b", "x\nfeishu: DM ", "Feishu: none\nx", "x\nSlack: dm\nFeishu: dm", "Feishu: oc_1:", "Feishu: oc_1:om_2"].map(feishuTarget), ["oc_0a1b", "dm", "none", "dm", "oc_1", "oc_1"]);
+  assert.deepEqual(["Do it. Feishu: dm", "Feishu: ou_1", "Slack: dm"].map(feishuTarget), [null, null, null]);
   assert.equal(sideTitle("Slack", "#general", "  what   about\nthis "), "[Slack] #general - what about this");
   assert.equal(sideTitle("Slack", "#C01", "x".repeat(50)), `[Slack] #C01 - ${"x".repeat(40)}…`);
   assert.equal(sideTitle("Slack", "DM", "hello"), "[Slack] DM - hello");

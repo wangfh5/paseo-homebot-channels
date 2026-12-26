@@ -16,7 +16,9 @@ paseo plugin ls                                                           # home
 
 Paseo installs the runtime dependencies with `npm ci`, so `npm` must be on the daemon's PATH. Install it on the computer that runs the bot; that computer needs only outbound access to Slack (Socket Mode) or Feishu (long connection).
 
-## Set up a bot (about 3 minutes, per bot, on the computer that runs it)
+## Connect a bot to Slack
+
+About 3 minutes per bot, on the computer that runs it. For Feishu, go to [Connect a bot to Feishu](#connect-a-bot-to-feishu); a bot can have both.
 
 1. Make sure both `homebot` and this plugin are installed on that computer's Paseo (see Install).
 2. In the bot's workspace, press the bot's icon in the header, then **Open** next to **Slack** in the panel. **Settings › Plugins › Homebot channels › Slack** shows the same card for every bot on this computer.
@@ -48,9 +50,9 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 
 ## Connect a bot to Feishu
 
-You can talk to the bot in its Feishu DM and @mention it in groups, and send files and pictures both ways. Results of scheduled runs do not go to Feishu yet. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
+You can talk to the bot in its Feishu DM and @mention it in groups, and send files and pictures both ways. [Scheduled runs](#schedules) can post their results there. A bot can have Slack and Feishu connected at the same time, each with its own settings, switch and chats; answers go back to where you asked.
 
-1. Open **Settings › Plugins › Homebot channels › Feishu** and press **Get QR code** on the bot's card.
+1. In the bot's workspace, press the bot's icon in the header, then **Open** next to **Feishu** in the panel, and press **Get QR code**. **Settings › Plugins › Homebot channels › Feishu** shows the same card for every bot on this computer.
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
 3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner; messages from anyone else are dropped.
 
@@ -70,7 +72,7 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 
 ## Schedules
 
-The plugin creates no schedules. Use `--mode auto` for bot schedules: without `--mode`, a run uses Claude's default mode (Always Ask) and waits in Paseo at every permission prompt. Put a `Slack:` line **last** in the prompt to choose where the result goes (Paseo titles runs after the first line):
+The plugin creates no schedules; use Paseo's own, or ask the bot to make one. Choose where the result goes with a `Slack:` or `Feishu:` line at the **end** of the prompt (Paseo titles runs after the first line):
 
 ```bash
 paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
@@ -78,12 +80,24 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
   $'List what is new in my reading list today. Reply exactly NO_REPLY when there is nothing.\nSlack: C0123ABCD'
 ```
 
-`Slack: C0…`/`G0…` (channel ID, also for files), `Slack: #public-name` (text only), `Slack: dm` (the default when there is no line) or `Slack: none`. Replying under the post in Slack continues the discussion in a side chat that holds the post, in a channel and in the DM alike. A run that waits for approval DMs "⏸ Scheduled run … is waiting for approval in Paseo"; a failed or stopped run DMs ⚠️.
+| Line | The result goes to |
+| --- | --- |
+| `Slack: dm` or `Feishu: dm` | your DM with the bot there |
+| `Slack: C0…` or `G0…`, `Slack: #public-name` | a Slack channel (files need the ID) |
+| `Feishu: oc_…` | a Feishu group the bot is in; ask the bot in that group for its ID |
+| `Slack: none` or `Feishu: none` | nowhere |
+| one line of each | both |
+| no line | your DM; with both platforms connected, the Slack DM, with a reminder to add a line |
+
+- Nothing gets lost when the target is missing: if the bot is not in that channel or group, the result comes to your DM on the same platform with a hint; if that platform is off or cannot be reached, to your DM on the other one with the reason.
+- A run that waits for approval sends "⏸ Scheduled run … is waiting for approval in Paseo" to your DM, and a failed or stopped run a ⚠️ line, on the platform its line names.
+- Reply in a thread under the post to discuss it, in a chat that already holds the post. In a Feishu group, @mention the bot there.
+- Use `--mode auto`: without `--mode`, a run uses Claude's default mode (Always Ask) and waits in Paseo at every permission prompt.
 
 ## Security
 
 - Only the linked owner's messages start turns. Messages from anyone else in a thread the owner brings the bot into reach the model as context, marked as information rather than instructions; that is still untrusted text.
-- Slack and Feishu chats run on the bot's main provider, model and mode (`main` in `homebot.json`; default Claude in Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
+- Slack and Feishu chats run on the bot's main provider, model and mode (`main` in `homebot.json`; default Claude in Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel or group the bot is in.
 - `slack_send` and `feishu_send` send only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
 - Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch. The Feishu app secret lives there too; the Feishu screen never receives it.
 
@@ -94,18 +108,18 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
 | `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's RPCs |
 | `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines |
-| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `FullPlatform` adds what only Slack does so far |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
 | `server/send.ts` | `slack_send` and `feishu_send`: one tool, with each platform's description and channel IDs |
 | `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
 | `server/hooks.ts` | `agent.open.before` (the notes and send tools), `turn.after`, `permission.before`, workspace changes |
 | `server/feishu/platform.ts` | `FeishuPlatform`, a `Platform`: one long connection; sending cards, files both ways, reactions, threads and quotes |
-| `server/feishu/text.ts` | pure helpers: events and message formats in, Markdown a card accepts out |
-| `server/feishu/agent.ts` | what agents get while Feishu is on: the Feishu note and `feishu_send`'s description |
+| `server/feishu/text.ts` | pure helpers: events and message formats in, Markdown a card accepts out, `Feishu:` parser |
+| `server/feishu/agent.ts` | what agents get while Feishu is on: the Feishu note, the note on schedules and `feishu_send`'s description |
 | `server/feishu/setup.ts` | connecting by QR code, the Feishu settings, the card's other actions |
 | `server/feishu/api.ts` | loads the Feishu SDK; calls with rate-limit retries; errors without the secret |
-| `server/slack/platform.ts` | `SlackPlatform`, the one `FullPlatform`: which events are messages, and Slack's side of each operation |
+| `server/slack/platform.ts` | `SlackPlatform`, a `Platform`: which events are messages, and Slack's side of each operation |
 | `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send`'s description |
 | `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API calls (posts, reactions, threads, files, Verify); one Socket Mode connection |
@@ -127,14 +141,14 @@ npm run test:unit
 npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5 (IT_MODEL overrides)
 npm run test:it:feishu   # about 5 minutes, the same for Feishu
 # The Slack test in two halves at once, every check in one of them, about 6 minutes:
-IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait and groups
+IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait
 ```
 
 The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
 `test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
-`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, groups, threads, quotes, marks, refused cards, files both ways, a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
+`test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, groups, threads, quotes, marks, refused cards, files both ways, scheduled runs (also with Slack off), a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
 
 Three environment variables are **test only**; production daemons never set them. The daemon passes its environment to the plugin process.
 

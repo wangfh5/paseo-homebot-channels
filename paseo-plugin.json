@@ -1,7 +1,7 @@
 {
   "id": "homebot-channels",
   "name": "Homebot channels",
-  "description": "Talk to your homebot bots from Slack: DMs and threads get their own chats in the bot's workspace, with !new and !compact; the main chat stays yours. Requires the homebot plugin.",
+  "description": "Talk to your homebot bots from Slack and Feishu: DMs and threads get their own chats in the bot's workspace, scheduled runs post their results there, and the main chat stays yours. Requires the homebot plugin.",
   "media": [
     "assets/slack-connected.png",
     "assets/slack-setup.png"
@@ -16,7 +16,7 @@
   "translations": {
     "zh-CN": {
       "name": "Homebot 消息渠道",
-      "description": "在 Slack 里和 homebot 的 bot 对话：私信和话题各自在 bot 的工作区里有独立对话，支持 !new 和 !compact；主对话仍归你所有。需要 homebot 插件。"
+      "description": "在 Slack 和飞书里和 homebot 的 bot 对话：私信和话题各自在 bot 的工作区里有独立对话，定时任务的结果也能发过去；主对话仍归你所有。需要 homebot 插件。"
     }
   }
 }

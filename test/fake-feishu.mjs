@@ -13,10 +13,14 @@ export const BOT = "ou_bot";
 export const GROUP = "oc_group";
 /** A group that does not support threads. */
 export const PLAIN_GROUP = "oc_plain";
+/** A group the bot is not in. */
+export const NOT_IN = "oc_notin";
 
 const Frame = protobuf.parse(`syntax = "proto2";
 message Header { required string key = 1; required string value = 2; }
 message Frame { required uint64 SeqID = 1; required uint64 LogID = 2; required int32 service = 3; required int32 method = 4; repeated Header headers = 5; optional bytes payload = 8; }`).root.lookupType("Frame");
+
+const ClientConfig = { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 1 };
 
 export async function startFakeFeishu() {
   let seq = 0;
@@ -62,7 +66,7 @@ export async function startFakeFeishu() {
     if (path === "auth/v3/tenant_access_token/internal") return send({ code: 0, msg: "ok", tenant_access_token: "t-fake", expire: 7200 });
     if (path === "/callback/ws/endpoint") {
       if (body.AppSecret !== APP_SECRET) return send({ code: 10014, msg: "app secret invalid", data: {} });
-      return ok({ URL: `ws://127.0.0.1:${server.address().port}/ws?device_id=1&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 1 } });
+      return ok({ URL: `ws://127.0.0.1:${server.address().port}/ws?device_id=1&service_id=1`, ClientConfig });
     }
     if (req.headers.authorization !== "Bearer t-fake") return refuse(99991663, "Invalid access token");
     if (form) {
@@ -106,6 +110,7 @@ export async function startFakeFeishu() {
       return ok({ reaction_id: reactions.get(type) });
     }
     // Sending, or replying to a message.
+    if (body.receive_id === NOT_IN) return refuse(230002, "Bot/User can NOT be out of the chat.");
     if (body.msg_type === "interactive") {
       const text = JSON.parse(body.content).body.elements[0].content;
       const why =
@@ -128,7 +133,7 @@ export async function startFakeFeishu() {
     }
     const root = id && fake.messages.get(id);
     if (body.reply_in_thread && root.chat_id === PLAIN_GROUP) return refuse(230071, "The group to which the message belongs does not support reply in thread.");
-    const sent = store({ chat_id: root?.chat_id ?? CHAT, msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
+    const sent = store({ chat_id: root?.chat_id ?? (body.receive_id === GROUP ? GROUP : CHAT), msg_type: body.msg_type, content: body.content, sender: { id: APP_ID, id_type: "app_id", sender_type: "app" } });
     if (root) Object.assign(sent, { root_id: id, parent_id: id, ...(body.reply_in_thread ? { thread_id: threadUnder(root) } : {}) });
     return ok(item(sent));
   });
@@ -137,8 +142,10 @@ export async function startFakeFeishu() {
     fake.sockets.add(ws);
     ws.on("close", () => fake.sockets.delete(ws));
     ws.on("message", (data) => {
-      const { headers } = Frame.decode(data);
-      const { message_id: id, sent } = Object.fromEntries(headers.map((h) => [h.key, h.value]));
+      const { headers, ...frame } = Frame.decode(data);
+      const { type, message_id: id, sent } = Object.fromEntries(headers.map((h) => [h.key, h.value]));
+      // Unanswered, the SDK would reconnect every two minutes.
+      if (type === "ping") ws.send(Frame.encode({ ...frame, headers: [{ key: "type", value: "pong" }], payload: Buffer.from(JSON.stringify(ClientConfig)) }).finish());
       if (id) fake.acks.set(id, Date.now() - Number(sent));
     });
   });

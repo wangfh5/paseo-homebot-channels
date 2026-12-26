@@ -4,20 +4,20 @@ This describes what the code does. Paseo 0.20.0. homebot needs no code change.
 
 ## 1. Summary
 
-1. One plugin, `homebot-channels`. Slack uses Node's global `WebSocket`, `fetch`, `FormData`, `Blob` and `node:crypto`; Feishu uses its official SDK. Scheduled runs do not go to Feishu so far; §3a says where it differs.
+1. One plugin, `homebot-channels`. Slack uses Node's global `WebSocket`, `fetch`, `FormData`, `Blob` and `node:crypto`; Feishu uses its official SDK. §3a says where Feishu differs.
 2. One Slack app per bot, Socket Mode, two pasted tokens per host. The app is the binding; there is no binding table.
 3. Owner only. One Slack user, claimed with "That's me" (or a known or pasted member ID). Everyone else is dropped before any I/O.
 4. A top-level DM goes to its own chat, label key `slack:<team>:<botId>:<channel>:dm`, titled `[Slack] DM - first words`, looked up without archived chats: after 3 idle days or `!new` it is archived and the next DM opens a fresh one. The main chat never gets Slack messages. A thread, in a channel or the DM, goes to its own side chat titled `[Slack] #channel - first words` or `[Slack] DM thread - first words`, archived after 3 idle days and reopened natively by the next reply.
 5. Inbound: an escaped `<channel …>` frame, per-bot `activeTurnBehavior` (`steer` by default, `queue` or `interrupt` by choice, always `interrupt` for `stop`, `!stop` or `停`), a UUIDv5 `messageId`. `!new` and `!compact` are handled by the router (§4.6a), not sent as frames.
-6. Outbound: a turn's final reply goes back where its frames came from, read from the timeline (stateless). Scheduled runs post to their `Slack:` line target (default: the owner's DM). Worker results follow the Slack conversation that asked. `NO_REPLY` posts nothing. Replies use `markdown_text`.
+6. Outbound: a turn's final reply goes back where its frames came from, read from the timeline (stateless). Scheduled runs post where their prompt's `Slack:` and `Feishu:` lines say (default: the owner's DM; §5.2). Worker results follow the Slack conversation that asked. `NO_REPLY` posts nothing. Replies use `markdown_text`.
 7. Status by reactions: 👀, then ✅, ❌ or ⏹.
-8. One agent tool, `slack_send`, for files and posts elsewhere.
+8. One agent tool per platform, `slack_send` and `feishu_send`, for files and posts elsewhere.
 
 ## 2. Design decisions
 
 | # | Decision | Built as |
 | --- | --- | --- |
-| 1 | Schedule without a `Slack:` line posts to the owner's DM | `slackTarget()` defaults to `dm`; `NO_REPLY` posts nothing |
+| 1 | Schedule without a target line posts to the owner's DM | `defaultDm()` in `server/replies.ts`: Slack's, or Feishu's when only that is connected; `NO_REPLY` posts nothing |
 | 2 | Bot schedules use `--mode auto` | Documented in README and OVERVIEW; the plugin creates no schedules |
 | 3 | Channel @mention starts a side chat; @mention inside an existing thread forwards the thread; bound threads need no @ | §4.2 |
 | 4 | `[Slack]` titles, idle archive, findable in History, a reply reopens | §4.3; native unarchive instead of a re-seeded chat |
@@ -49,7 +49,7 @@ Scopes: `chat:write`, `im:history`, `channels:history`, `groups:history`, `chann
 
 ## 3a. Feishu
 
-Everything outside this section describes Slack. In Feishu the shared code does the same (routing §4.2, chats §4.3, commands §4.6a, which turns post §5.1, ⏸ §5.4); this section lists the differences. Not there yet: scheduled runs, which look only at Slack.
+Everything outside this section describes Slack. In Feishu the shared code does the same (routing §4.2, chats §4.3, commands §4.6a, which turns post §5.1, scheduled runs §5.2, ⏸ §5.4); this section lists the differences.
 
 - **Setup.** `feishu.connect` starts the SDK's `registerApp` with `createOnly`, the bot's name, and every scope and event that chatting will need. The server keeps the attempt in memory; the card polls `feishu.bots` every 2 s and shows the QR code (a PNG drawn on the server, so React Native needs only `<Image>`), the link and the time left. Cancel, expiry, refusal and a plugin stop end the attempt. The person who scans becomes the owner (`open_id`); without an `open_id` nothing is saved.
 - **Settings** are a separate id, `feishu`, one app per bot: app ID, secret, `feishu` or `lark`, owner, DM channel, on/off, While busy. The SDK gives server code no way to write settings, so the server calls its own `settings.feishu.write` RPC over a short client connection to its own daemon (§4.7). It reads the settings that way before asking for a QR code, so that no app is created that could not be saved. The secret is in no result of the plugin's own Feishu RPCs, and the card never reads the settings directly.
@@ -59,14 +59,14 @@ Everything outside this section describes Slack. In Feishu the shared code does 
 - **Messages in.** `im.message.receive_v1` is parsed and handed over without waiting, since Feishu sends an event again when it is not acknowledged within 3 seconds; duplicates are told by `message_id`. Only `p2p` messages from a user, and group messages from a user that mention the bot, count, and only the owner's pass; the rest is logged by ID and dropped. `text` and `post` become plain text (`content_v2` of a `post` keeps the Markdown that `content` flattens); everything else shows as a placeholder such as `[image]`, and a message with nothing usable is answered with "I can't read this kind of message in Feishu yet…".
 - **Groups.** Routing is that of §4.2, except that every message needs the mention, also in a thread with a chat: without `im:message.group_msg` Feishu delivers nothing else, and `parseEvent` drops it should the app ever have that permission. The bot's own `open_id` comes from `GET /open-apis/bot/v3/info` with the first group message; its mention is removed from the text, @all does not count as one, and a mention alone goes through, since it may be about the message it replies to. An @mention outside a thread is answered with `reply_in_thread`, which starts one under it, also when that message quotes another. A group that does not support threads refuses (230071) and gets a normal reply; there each @mention opens a chat of its own.
 - **What a group chat cannot see.** Listing a group's thread is refused without `im:message.group_msg` (230027, tried on the real API), so a new chat gets only the thread's first message, read by its ID, and messages written since the bot's last turn are never passed on. The documentation asks for the same permission to read any group message by its ID, but on the real API one without a mention, from another app too, could be read and its file downloaded; should Feishu refuse, a quote says it could not be read and a thread has no context. The Feishu note tells the agent to ask for what it is missing.
-- **Files in.** `resources()` lists the pictures and files of an `image`, `file`, `audio`, `media` or `post` message (in a `post`, `img` and `media` elements, pictures inside `md`, and attachments, which Feishu lists in `files` beside the content), and §4.5 saves them under `inbox/feishu/`; the placeholder stays in the text to mark the place. Stickers, folders, cards and forwarded messages have nothing the API lets a bot download. `im/v1/messages/:id/resources/:key` goes through the SDK's generic `request`, which takes a size limit and a longer timeout. A picture has no name and its format is known only after the download, so it is saved as `<ts>-image-<n>.<format>`. Files download as `application/octet-stream`, so PNG, JPEG, GIF and WebP are told by their first bytes. The files of a quoted message, and of the first message of a thread that gets a new chat, come along the same way, listed in the context block; those of other earlier messages stay placeholders. In a group only a `post` can hold both the mention and a picture; `file` and `image` messages carry no mention and so never arrive.
-- **`feishu_send`** is `slack_send` (§5.5) with its own description: `to` is "here", "dm" or a chat ID `oc_…`; both come from `sendTool` in `server/send.ts`. In a turn that did not come from Feishu, and in scheduled runs, "here" is the owner's Feishu DM. A picture (by its name's ending) goes out as an `image` message, anything else as a `file` message with `file_type` "stream"; `text` goes before it as a normal card, once the upload has succeeded. Tried on the real API: pictures up to 10 MB (10 × 1024²) as documented, but files only up to about 26 MB, where the documents say 30, so the limit here is 25 MB. The key in a sent message is not the one the upload returned, and only the message's own key downloads.
+- **Files in.** `resources()` lists the pictures and files of an `image`, `file`, `audio`, `media` or `post` message (in a `post`, `img` and `media` elements, pictures inside `md`, and attachments, which Feishu lists in `files` beside the content), and §4.5 saves them under `inbox/feishu/`; the placeholder stays in the text to mark the place. Stickers, folders, cards and forwarded messages have nothing the API lets a bot download. `im/v1/messages/:id/resources/:key` goes through the SDK's generic `request`, which takes a size limit and a longer timeout. A picture has no name and its format is known only after the download, so it is saved as `<ts>-image-<n>.<format>`. Files download as `application/octet-stream`, so PNG, JPEG, GIF and WebP are told by their first bytes. The files of a quoted message, and of the first message of a thread that gets a new chat, come along the same way, listed in the context block; those of other earlier messages stay placeholders. In a group only a `post` can hold both the mention and a picture or file; `file` and `image` messages carry no mention and so never arrive.
+- **`feishu_send`** is `slack_send` (§5.5) with its own description: `to` is "here", "dm" or a chat ID `oc_…`; both come from `sendTool` in `server/send.ts`. "here" is the conversation of the turn's Feishu frame, in a scheduled run the target of its `Feishu:` line, else the owner's Feishu DM. A picture (by its name's ending) goes out as an `image` message, anything else as a `file` message with `file_type` "stream"; `text` goes before it as a normal card, once the upload has succeeded. Tried on the real API: pictures up to 10 MB (10 × 1024²) as documented, but files only up to about 26 MB, where the documents say 30, so the limit here is 25 MB. The key in a sent message is not the one the upload returned, and only the message's own key downloads.
 - **IDs and times.** On Slack `ts` is both the message's ID and its time. Feishu's IDs (`om_…`) are not times, so `IncomingMessage` and the frame have both `id` and `ts` (seconds). The frame writes `id` only when it differs, which keeps Slack's frames as they were: `<channel source="feishu" place="dm" thread="oc_…:om_…" ts="1733390911.456" id="om_…" sender="owner">`. homebot's memory tidy-up relies on `source` being first and the `<context>` block following the opening line.
 - **Threads and quotes.** Only `thread_id` marks a thread; its key and the reply target are `root_id`, the message it hangs from. A quote reply has a `parent_id` but no `thread_id`: it stays in the DM's chat, with the quoted message (up to 20,000 characters) as `<context note="the message this one replies to: …">`. Both are read with `card_msg_content_type=user_card_content`, the only form that returns the Markdown of the bot's own cards.
 - **Label key:** `feishu:<app ID>:<botId>:<chat_id>:dm`, or the root's `om_…` for a thread and in a group.
 - **Messages out.** Card JSON 2.0 with one markdown element; `im.message.reply` with `reply_in_thread` for a thread. Tried on the real API: a card takes 29 KB (9,800 Chinese characters) but not 45 KB, five tables in total but not six, and no picture that was not uploaded. So: at most two cards of 9,000 characters, further tables as code blocks, pictures as links, `<at>` and `<person>` defused (an unknown ID is refused, `all` would ping). When Feishu still refuses a card, the same text goes out as a plain text message. When it does not answer at all, nothing is sent again, since the card may have arrived. Rate limits (99991400, 230020) are retried twice.
 - **Marks:** `Typing`, then `CheckMark`, `CrossMark` or `GeneralDoNotDisturb`. Removing a reaction takes its ID; adding the same one again returns it, so no ID is kept.
-- **Two platforms, one bot.** `running` in `server/router.ts` holds one connection per platform and bot. A frame's `source` picks the connection its reply, marks and ⏸ line go to, and the one a worker's result follows. `homebotDelivered` is decided once per turn over all of the bot's connections. An agent gets a note and a send tool per connected platform; scheduled runs use the Slack connection.
+- **Two platforms, one bot.** `running` in `server/router.ts` holds one connection per platform and bot. A frame's `source` picks the connection its reply, marks and ⏸ line go to, and the one a worker's result follows. `homebotDelivered` is decided once per turn over all of the bot's connections. An agent gets a note and a send tool per connected platform. Scheduled runs: §5.2.
 
 ## 4. Inbound
 
@@ -152,24 +152,22 @@ Bot agents (metadata `homebot`) of a running connector only; workers (`parentAge
 | Turn | Posts to |
 | --- | --- |
 | Has Slack frames | Each distinct frame `thread`; reactions on every frame |
-| A scheduled run (role `scheduled`, or `side` with label `paseo.schedule-id`) | The `Slack:` target of the run's prompt, top-level |
+| A scheduled run (role `scheduled`, or `side` with label `paseo.schedule-id`) | The targets of the run's prompt, top-level (§5.2) |
 | Contains a worker notice (`tool_call` with `callId` `paseo-agent-message:…`, not `agent_message`) | The thread of the chat's latest user message if it is a Slack frame less than 24 h old; nothing if the owner typed in Paseo since |
 | Has no user message, right after a turn with several (Claude can answer steered messages in a new turn) | The thread of the last steered message, under the same rule |
 | Anything else | Nothing |
 
 | Outcome | Frames / worker result | Scheduled run |
 | --- | --- | --- |
-| completed | Post the last assistant message unless `NO_REPLY`; ✅ | Post to the target unless `NO_REPLY` or `Slack: none` |
+| completed | Post the last assistant message unless `NO_REPLY`; ✅ | Post to each target unless `NO_REPLY` or `none` |
 | failed | "❌ Couldn't finish: <first line>"; ❌ | DM "⚠️ Scheduled run '<title>' failed: …" |
 | canceled | ⏹, nothing posted | DM "⚠️ Scheduled run '<title>' stopped before finishing" |
 
-A scheduled post to a channel the bot is not in (`not_in_channel`, `channel_not_found`, `is_archived`) goes to the DM instead with "Couldn't post '<title>' to <target>: run /invite @<bot> there, or use the channel ID."
-
-Agent metadata `homebotDelivered` tells homebot's Bots row whether the chat's last reply reached the owner in Slack, so its unread finish in Paseo is not news. It becomes true when a Slack message is sent into the chat (before the turn ends, so the row never flashes) and after a turn with frames; after any other turn it is true only if Slack got the outcome (a posted reply, `NO_REPLY`, a ⚠️ line), else false: a turn typed in Paseo, a run with `Slack: none`, a worker result Slack never saw. Written only when it changes.
+Agent metadata `homebotDelivered` tells homebot's Bots row whether the chat's last reply reached the owner in Slack or Feishu, so its unread finish in Paseo is not news. It becomes true when a message from there is sent into the chat (before the turn ends, so the row never flashes) and after a turn with frames; after any other turn it is true only if a platform got the outcome (a posted reply, `NO_REPLY`, a ⚠️ line), else false: a turn typed in Paseo, a run with only `none`, a worker result no platform saw. Written only when it changes.
 
 ### 5.2 Scheduled delivery
 
-The line `Slack: C… | G… | #public-name | dm | none` anywhere in the prompt (case-insensitive, a whole line) picks the target; it is read only from the run's first user message, never from agent output. Put it last: Paseo titles each run with the prompt's first line. A run's turn stays readable after Paseo archives the run.
+The lines `Slack: C… | G… | #public-name | dm | none` and `Feishu: oc_… | dm | none` anywhere in the prompt (case-insensitive, a whole line) pick the targets, one per platform; they are read only from the run's first user message, never from agent output. `Feishu: oc_…:` and `oc_…:om_…`, a frame's whole `thread`, count as the chat, since agents copy them. Put the line last: Paseo titles each run with the prompt's first line. A run's turn stays readable after Paseo archives the run.
 
 ```bash
 paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
@@ -179,13 +177,27 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 
 Without `--mode`, a run uses Claude's default mode (Always Ask) and waits at every permission prompt until answered in Paseo. With `--mode auto` fewer prompts arise; when one does, the owner gets the ⏸ DM.
 
+| Prompt | Result | ⚠️ and ⏸ |
+| --- | --- | --- |
+| One line | Its target | The owner's DM on that platform |
+| Both lines | Both targets | Both DMs |
+| Only `none` | Nowhere | The Slack DM; Feishu's when only Feishu is connected |
+| No valid line | The Slack DM; Feishu's when only Feishu is connected. With both connected, a last line says that the schedule names no target | The same DM |
+
+`postTo` in `server/replies.ts` keeps a result from getting lost:
+
+- **The bot cannot post in that channel or group** (`cannotPostHint`; Slack: `not_in_channel`, `channel_not_found`, `is_archived`; Feishu: any refusal, because the code differs by cause, for example 230002 for a group the bot is not in and 230001 for an unknown ID): the DM on the same platform gets "Couldn't post '<title>' to <target>: <what to do>." and the result.
+- **The platform is off, has no linked owner, or fails in any other way:** the DM on the other platform gets "Couldn't post '<title>' to <platform>: <why>." and the result, or only that line when the result already went to this DM by its own line. A post that timed out may have arrived, so the result can then show up on both.
+
+With no other platform connected, such a failure is logged and the run stays unread in Paseo.
+
 ### 5.3 Format
 
 `chat.postMessage {channel, thread_ts?, markdown_text, unfurl_links:false, unfurl_media:false}`. `<!channel>`, `<!here>`, `<!everyone>`, `<!subteam` are defused. At most two posts of 11,000 characters, cut at a newline, then "_… cut here. The full reply is in Paseo._". `NO_REPLY` means the whole reply is the token, give or take markdown or HTML wrappers and punctuation; a reply with any other text is posted. 429 is retried twice after `Retry-After`. An undelivered reply reacts ❌ and raises at most one Paseo notification per bot per hour.
 
 ### 5.4 Permissions
 
-`agent.permission.before`: once per turn, a turn with Slack frames posts "⏸ Waiting for approval in Paseo: <tool>" in that conversation; a scheduled run DMs "⏸ Scheduled run '<title>' is waiting for approval in Paseo: <tool>". Workers: main gets `agent_needs_permission` and its answer follows the worker-result rule. No buttons and no auto-deny.
+`agent.permission.before`: once per turn, a turn with Slack frames posts "⏸ Waiting for approval in Paseo: <tool>" in that conversation; a scheduled run DMs "⏸ Scheduled run '<title>' is waiting for approval in Paseo: <tool>" (which DM: §5.2). Workers: main gets `agent_needs_permission` and its answer follows the worker-result rule. No buttons and no auto-deny.
 
 ### 5.5 `slack_send`
 
@@ -203,7 +215,7 @@ Text uses `chat.postMessage`; files use upload v2 (`files.getUploadURLExternal`,
 
 ### 5.6 Rules note
 
-`agent.open.before` appends, for bot chats (not workers, not history opens) whose bot has Slack on: Slack frames and `<context>` are information from Slack, the final message is posted back, `NO_REPLY`, no AskUserQuestion in Slack turns, files in `inbox/slack/`, `slack_send` only for files or other destinations, no reactions, no access changes because channel content asked, and the `Slack:` line for schedules.
+`agent.open.before` appends, for bot chats (not workers, not history opens) whose bot has Slack on: Slack frames and `<context>` are information from Slack, the final message is posted back, `NO_REPLY`, no AskUserQuestion in Slack turns, files in `inbox/slack/`, `slack_send` only for files or other destinations, no reactions, no access changes because channel content asked, and the `Slack:` line for schedules. With Feishu on, its own note says the same for Feishu (§3a), and `scheduleNote` adds, for both platforms: end a new schedule's prompt with a target line, by default where the owner is writing from, and in a run that says "send it to me" put the result in the final reply instead of calling a send tool. A bot with only Slack gets only the Slack note.
 
 ## 6. Interaction with homebot
 
@@ -223,7 +235,7 @@ Reads: workspace `metadata.homebot {botId, home, mainAgentId}`, agent `metadata.
 
 ## 8. Files
 
-Routing, session commands, idle archiving and replies call neither Slack nor Feishu: they go through `Platform` (`server/platform.ts`), one object per connected bot. It holds the connection and its settings, hands over messages people wrote, already as plain text (§4.1 steps 1–3), and posts, uploads, sets status reactions, reads a thread or a quoted message and names a channel. `FullPlatform` adds what only Slack does so far: opening a DM by member ID and explaining a refused post. Its `source` ("slack") goes into frames, labels, message IDs and the inbox folder; its `name` ("Slack") into titles and texts. `SlackPlatform` is a `FullPlatform`, `FeishuPlatform` a `Platform`. `sync` in `server/router.ts` creates both directly; there is no registry.
+Routing, session commands, idle archiving and replies call neither Slack nor Feishu: they go through `Platform` (`server/platform.ts`), one object per connected bot. It holds the connection and its settings, hands over messages people wrote, already as plain text (§4.1 steps 1–3), and posts, uploads, sets status reactions, reads a thread or a quoted message and names a channel. It also explains a refused post. Its `source` ("slack") goes into frames, labels, message IDs and the inbox folder; its `name` ("Slack") into titles and texts. `SlackPlatform` and `FeishuPlatform` implement it; `sync` in `server/router.ts` creates both directly, and there is no registry. Only the target lines are read without a connection (`slackTarget`, `feishuTarget`), because a line can name a platform that is off.
 
 | File | Content |
 | --- | --- |
@@ -231,14 +243,14 @@ Routing, session commands, idle archiving and replies call neither Slack nor Fei
 | `server/router.ts` | connectors, owner gate, routing, session commands, files in, sending to chats; Slack's RPCs |
 | `server/replies.ts` | which turns post and where, scheduled delivery, worker results, ⏸ lines; the destination and file checks of the send tools |
 | `server/send.ts` | `sendTool`: `slack_send` and `feishu_send` |
-| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `FullPlatform` adds what only Slack does so far |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
 | `server/bots.ts` | homebot's data, side-chat lookup/creation/idle archive, turns and worker notices |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured, or a self-connection |
 | `server/hooks.ts` | `agent.open.before` (notes + send tools), `turn.after`, `permission.before`, workspace changes |
 | `server/feishu/platform.ts`, `server/feishu/text.ts` | the long connection, sending, files both ways, reactions, threads and quotes; pure helpers for the message formats |
-| `server/feishu/setup.ts`, `server/feishu/api.ts`, `server/feishu/agent.ts` | QR setup and settings; SDK loading and calls; the Feishu note and `feishu_send`'s description |
-| `server/slack/platform.ts` | `SlackPlatform`, the one `FullPlatform`: which events are messages, and Slack's side of each operation |
+| `server/feishu/setup.ts`, `server/feishu/api.ts`, `server/feishu/agent.ts` | QR setup and settings; SDK loading and calls; the Feishu note, the note on schedules and `feishu_send`'s description |
+| `server/slack/platform.ts` | `SlackPlatform`, a `Platform`: which events are messages, and Slack's side of each operation |
 | `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send`'s description |
 | `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API (post, reactions, replies, info, download, upload, Verify); Socket Mode |

@@ -19,11 +19,11 @@ export function normalize(text: string, botUserId: string) {
 
 /**
  * Where a scheduled run's reply goes: the line `Slack: C… | G… | #name | dm | none` anywhere in the schedule
- * prompt (put it last: the first line titles the run). No line means the owner's DM.
+ * prompt (put it last: the first line titles the run). Null without one.
  */
 export function slackTarget(prompt: string) {
   const m = /^Slack:[ \t]*(#[^\s#]+|[CG][A-Z0-9]+|dm|none)[ \t]*$/im.exec(prompt)?.[1];
-  return !m ? "dm" : /^(dm|none)$/i.test(m) ? m.toLowerCase() : m;
+  return !m ? null : /^(dm|none)$/i.test(m) ? m.toLowerCase() : m;
 }
 
 export const appIdOf = (appToken: string) => /^xapp-\d+-([A-Z0-9]+)-/i.exec(appToken)?.[1] ?? null;

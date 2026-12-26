@@ -1,7 +1,6 @@
 import type { ActiveTurnBehavior, ConnectorStatus } from "../shared/contract";
 
-// What routing and replies need from a chat platform. One Platform is one bot's connection to it. FullPlatform adds
-// what only Slack does so far: posting scheduled runs, and linking an owner by hand.
+// What routing and replies need from a chat platform. One Platform is one bot's connection to it.
 
 export interface PlatformName {
   /** In frames, labels, message ids and the inbox folder. Stored in existing chats: never change it. */
@@ -79,8 +78,6 @@ export interface Platform extends PlatformName {
   post(channel: string, markdown: string, threadId?: string): Promise<unknown>;
   /** Sends a local file, with a comment. */
   upload(channel: string, path: string, threadId?: string, comment?: string): Promise<void>;
-  /** Where a schedule prompt sends the run's reply: a channel, "dm" (the default) or "none". */
-  scheduleTarget(prompt: string): string;
   /** Sets a message's status reaction; the final marks replace "seen". */
   mark(channel: string, id: string, mark: Mark): Promise<void>;
   /** The messages of a thread before `beforeId`, oldest first. */
@@ -89,11 +86,6 @@ export interface Platform extends PlatformName {
   quoted?(id: string): Promise<EarlierMessage>;
   /** A channel's name for titles; its ID when the platform will not say. */
   channelName(channel: string): Promise<string>;
-}
-
-export interface FullPlatform extends Platform {
-  /** Posts to a user directly and returns the DM's channel. */
-  openDm(userId: string, markdown: string): Promise<string>;
   /** When `error` means the bot cannot post in that channel: what the owner can do about it. Else null. */
   cannotPostHint(error: unknown): string | null;
 }

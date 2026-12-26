@@ -5,7 +5,7 @@ import type { BotFeishu, BotSlack, ConnectorStatus, FeishuSettings, SlackSetting
 import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
 import { FeishuPlatform } from "./feishu/platform";
 import { type PaseoApi, currentHandle } from "./handle";
-import type { ConnectionSettings, EarlierMessage, FullPlatform, IncomingMessage, Platform } from "./platform";
+import type { ConnectionSettings, EarlierMessage, IncomingMessage, Platform } from "./platform";
 import { SlackPlatform } from "./slack/platform";
 import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, welcome, wrap } from "./text";
 
@@ -27,7 +27,7 @@ export interface Running<P extends Platform = Platform> {
 const settings: { slack: SlackSettings | null; feishu: FeishuSettings | null } = { slack: null, feishu: null };
 let notifications: PluginNotifications | null = null;
 /** The connections, by platform and bot: a bot may have one on each. */
-const running = { slack: new Map<string, Running<FullPlatform>>(), feishu: new Map<string, Running>() };
+const running = { slack: new Map<string, Running<SlackPlatform>>(), feishu: new Map<string, Running>() };
 
 export const log = (...args: unknown[]) => console.log("[channels]", ...args);
 
@@ -368,9 +368,4 @@ export function runsFor(agent: PluginHookAgent): Running[] {
   const hb = homebotOf(agent.metadata);
   if (!hb || agent.parentAgentId) return [];
   return [running.slack.get(hb.botId), running.feishu.get(hb.botId)].filter((run) => !!run);
-}
-
-/** Its Slack connection, for scheduled runs. */
-export function slackRunFor(agent: PluginHookAgent) {
-  return runsFor(agent).length ? running.slack.get(homebotOf(agent.metadata)!.botId) : undefined;
 }

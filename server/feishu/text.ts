@@ -162,6 +162,12 @@ export function parseEvent(
   };
 }
 
+/**
+ * Where a scheduled run's reply goes: the line `Feishu: oc_… | dm | none` in the schedule prompt, or null without one.
+ * A frame's whole `thread` (`oc_…:`, `oc_…:om_…`) counts as its chat: agents copy it.
+ */
+export const feishuTarget = (prompt: string) => /^Feishu:[ \t]*(oc_[a-z0-9]+|dm|none)(?::\S*)?[ \t]*$/im.exec(prompt)?.[1]?.toLowerCase() ?? null;
+
 /** Feishu refuses a card with more tables than this. */
 const MAX_TABLES = 5;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;

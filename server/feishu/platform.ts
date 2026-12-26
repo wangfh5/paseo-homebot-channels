@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
 import { chunk, size } from "../text";
-import { type FeishuError, call, clientOptions, lark } from "./api";
+import { FeishuError, call, clientOptions, lark } from "./api";
 import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType, resources } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
@@ -170,11 +170,6 @@ export class FeishuPlatform implements Platform {
     return { bytes, mimetype, name: format ? `${name}.${format.replace("jpeg", "jpg")}` : name };
   }
 
-  /** A schedule prompt cannot name a Feishu chat yet. */
-  scheduleTarget() {
-    return "dm";
-  }
-
   async mark(_channel: string, id: string, mark: Mark) {
     const { messageReaction } = this.client.im;
     const add = (emoji_type: string) => call(() => messageReaction.create({ path: { message_id: id }, data: { reaction_type: { emoji_type } } }));
@@ -223,6 +218,12 @@ export class FeishuPlatform implements Platform {
   async channelName(channel: string) {
     const chat = await call(() => this.client.im.chat.get({ path: { chat_id: channel } })).catch(() => null);
     return chat?.name || channel;
+  }
+
+  /** Any refusal: Feishu has many codes for a group (unknown ID, bot not in it, muted), and its message says which. */
+  cannotPostHint(error: unknown) {
+    if (!(error instanceof FeishuError) || error.code === null) return null;
+    return `add the bot to that group, or check the group ID (${error.message})`;
   }
 
   /** `user_card_content`: the bot's own replies are cards, and only this returns their Markdown. */
