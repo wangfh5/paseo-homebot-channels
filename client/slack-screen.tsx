@@ -2,12 +2,11 @@ import { type PluginSurfaceProps, type PluginWorkspacePanelProps, type SettingsS
 import { ExternalLink, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSwitch, copyText } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import type { z } from "zod";
-import { type BotSlack, botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
+import { type BotSlack, botsRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
 import { EVENTS, FIX_SNIPPET, createAppUrl, manifestFor } from "../shared/manifest";
-import { BotPanel, type Colors, Note, WhileBusy, message } from "./common";
-import { downloadPng } from "./web";
+import { BotPanel, type Colors, IconAction, Note, WhileBusy, message } from "./common";
 
 type Schema = typeof slackSettings.schema;
 type Ready = Extract<SettingsState<Schema>, { status: "ready" }>;
@@ -97,25 +96,6 @@ function BotCard({ bot, state, colors }: { bot: Bot; state: Ready; colors: Color
   );
 }
 
-/** Slack wants the app icon as a square PNG or JPG of 512-2000 px; the bot's icon.svg is neither. Web only. */
-function IconAction({ bot, run }: Pick<StepProps, "bot" | "run">) {
-  const icon = useRpc(iconRpc);
-  if (Platform.OS !== "web") return null;
-  const save = run(async () => {
-    const { svg } = await icon({ botId: bot.botId });
-    if (!svg) throw new Error("This bot has no icon.svg");
-    await downloadPng(svg, `${bot.slug}-icon-1024.png`);
-  });
-  return (
-    <SettingsAction
-      label="App icon for Slack (optional)"
-      hint="Then in the app's left menu: Basic Information › Display Information › App icon › Add App Icon"
-      actionLabel="Save icon as PNG"
-      onPress={save}
-    />
-  );
-}
-
 interface StepProps {
   bot: Bot;
   saved: BotSlack;
@@ -154,7 +134,12 @@ function Connect({ bot, store, run, colors }: StepProps) {
         {"   a. In \"Create an app\", pick your workspace › Next › Create. The settings are already filled in.\n" +
           "   b. In the app's left menu: Install App › Install to [your workspace] › Allow."}
       </Note>
-      <IconAction bot={bot} run={run} />
+      <IconAction
+        bot={bot}
+        run={run}
+        label="App icon for Slack (optional)"
+        hint="Then in the app's left menu: Basic Information › Display Information › App icon › Add App Icon"
+      />
       <SettingsAction
         label="Signed in to the wrong workspace?"
         hint="Copy the manifest and paste it under Create New App › From a manifest"
@@ -246,7 +231,12 @@ function Manage({ bot, saved, store, run, colors }: StepProps) {
       <SettingsSwitch label="Connected" value={saved.enabled} onValueChange={(enabled) => void store({ ...saved, enabled })} />
       <WhileBusy platform="Slack" value={saved.activeTurnBehavior ?? "steer"} onChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })} />
       <SettingsAction label="DM the owner from the bot" actionLabel="Send test message" disabled={bot.status.state !== "on"} onPress={run(() => test({ botId: bot.botId }))} />
-      <IconAction bot={bot} run={run} />
+      <IconAction
+        bot={bot}
+        run={run}
+        label="App icon for Slack (optional)"
+        hint="Then in the app's left menu: Basic Information › Display Information › App icon › Add App Icon"
+      />
       <SettingsAction label="Delete the tokens from this host" actionLabel="Forget" onPress={run(() => store(undefined))} />
       <Note colors={colors}>
         {`Run /invite @${saved.botName || bot.slug} in each channel the bot should post to or listen in. If @mentions there get no answer, the app's Event Subscriptions must list ${EVENTS.join(", ")}. Revoking the tokens in Slack is the real kill switch.`}

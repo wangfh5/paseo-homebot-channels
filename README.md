@@ -55,6 +55,7 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 1. In the bot's workspace, press the bot's icon in the header, then **Open** next to **Feishu** in the panel, and press **Get QR code**. **Settings › Plugins › Homebot channels › Feishu** shows the same card for every bot on this computer.
 2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
 3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner; messages from anyone else are dropped.
+4. Optional: Feishu does not take over the bot's icon. **Save icon as PNG** (desktop and web app) saves it; add it in Feishu's developer console, linked on the card, under *Credentials & Basic Info › App icon*.
 
 To connect an app you already have, for example after **Disconnect**, press **Use existing app** instead and choose it after scanning; Feishu shows which permissions it adds. Do not take an app that another program or computer uses: one that is connected at that moment is refused, but one that is switched off cannot be told. If the bot sends its first message but never answers yours, open the app in Feishu's developer console and set *Events & Callbacks* to receive events through a long connection.
 
