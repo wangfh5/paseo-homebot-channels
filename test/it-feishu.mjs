@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { APP_ID, APP_SECRET, CHAT, GROUP, OWNER, PLAIN_GROUP, startFakeFeishu } from "./fake-feishu.mjs";
 import * as slackIds from "./fake-slack.mjs";
+import { png } from "./png.mjs";
 
 const PLUGIN = resolve(import.meta.dirname, "..");
 const HOMEBOT = resolve(process.env.HOMEBOT_DIR || resolve(PLUGIN, "../paseo-homebot"));
@@ -128,7 +129,7 @@ try {
     assert(await delivered(chat.id), "not marked delivered");
   });
 
-  await check("F2 a duplicate event gives one turn; strangers, group messages without an @ and files start none", async () => {
+  await check("F2 a duplicate event gives one turn; strangers, group messages without an @ and stickers start none", async () => {
     const [chat] = await chats("dm");
     const since = Date.now();
     const m = feishu.dm("Reply with exactly once and nothing else.");
@@ -140,13 +141,13 @@ try {
       feishu.dm("Reply exactly group", { chat_id: GROUP }),
       feishu.dm("@_user_1 Reply exactly other", { chat_id: GROUP, mentions: [{ key: "@_user_1", id: { open_id: "ou_other" }, name: "Other" }] }),
       feishu.at("Reply exactly hacked", { sender: { id: "ou_stranger", id_type: "open_id", sender_type: "user" } }),
-      feishu.dm("", { msg_type: "image", content: '{"image_key":"img_1"}' }),
+      feishu.dm("", { msg_type: "sticker", content: '{"file_key":"s_1"}' }),
     ];
     await sleep(5000);
     assert((await userMessages(chat.id)).length === 2, "not exactly one new message in the chat");
     assert(dropped.every((d) => !feishu.marks(d).length), "a dropped message got a mark");
     const posts = feishu.posts(since).map((p) => p.text);
-    assert(posts.length === 2 && /once/i.test(posts[0]) && /only read text in Feishu/.test(posts[1]), JSON.stringify(posts));
+    assert(posts.length === 2 && /once/i.test(posts[0]) && /can't read this kind of message in Feishu/.test(posts[1]), JSON.stringify(posts));
   });
 
   await check("F3 a quote stays in the DM's chat and brings the quoted card along", async () => {
@@ -298,7 +299,95 @@ try {
     assert(post.chat === PLAIN_GROUP && !post.thread && post.reply === plain.message_id && post.type === "interactive" && /plain/i.test(post.text), JSON.stringify(post));
   });
 
-  await check("F13 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
+  const home = async () => (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home;
+  await check("F13 files in: a picture in rich text and one sent as a file are saved and shown to the model; a lost one is named", async () => {
+    const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
+    const content_v2 = [[{ tag: "text", text: "What single color fills the attached picture? Reply with just the color name." }], [{ tag: "img", image_key: red }]];
+    const m = feishu.dm("", { msg_type: "post", content: JSON.stringify({ title: "", content: content_v2, content_v2 }) });
+    const since = m.at;
+    await marked(m, "CheckMark");
+    assert(/red/i.test(feishu.posts(since)[0]?.text), JSON.stringify(feishu.posts(since)));
+    const [chat] = await chats("dm");
+    const path = `${await home()}/inbox/feishu/${Number(m.create_time) / 1000}-image-1.png`;
+    const frame = (await userMessages(chat.id)).at(-1);
+    assert(frame.includes(`\n[image]\n[file: ${path}, image/png, `), frame);
+    assert(readFileSync(path).equals(feishu.files.get(red).bytes), "the saved picture differs");
+
+    const file = (bytes, name) => feishu.dm("", { msg_type: "file", content: JSON.stringify({ file_key: bytes ? feishu.addFile("file", bytes) : "file_gone", file_name: name }) });
+    const later = Date.now();
+    const blue = file(png(64, 64, [20, 20, 220]), "颜色.png");
+    await marked(blue, "CheckMark");
+    const gone = file(null, "gone.pdf");
+    await marked(gone, "CheckMark");
+    const [a, b] = (await userMessages(chat.id)).slice(-2);
+    assert(/\[file: \/[^\n]*-颜色\.png, image\/png, /.test(a) && /\[file: gone\.pdf could not be downloaded\]/.test(b), `${a}\n${b}`);
+    assert(/blue/i.test(feishu.posts(later).map((p) => p.text).join()), JSON.stringify(feishu.posts(later)));
+  });
+
+  await check("F14 feishu_send: a file outside the bot home is refused; a picture and a file reach the DM and a thread, and NO_REPLY stays silent", async () => {
+    const dir = await home();
+    writeFileSync(`${dir}/chart.png`, png(64, 64, [20, 200, 20]));
+    writeFileSync(`${dir}/笔记.txt`, "notes body");
+    writeFileSync(`${ROOT}/outside.txt`, "secret");
+    const since = Date.now();
+    const m = feishu.dm(
+      `First call the feishu_send tool with file="${ROOT}/outside.txt"; it will return an error, do not retry or copy it. Then call feishu_send once with file="${dir}/chart.png" and text="here it is". After that succeeds, reply with exactly NO_REPLY.`,
+    );
+    await approveUntil("the picture", () => feishu.marks(m).join() === "CheckMark");
+    const posts = feishu.posts(since).filter((p) => !p.text.startsWith("⏸"));
+    assert(posts.length === 2 && posts[0].text === "here it is" && posts[1].type === "image" && !posts[1].thread, JSON.stringify(posts));
+    assert(posts[1].file.bytes.equals(readFileSync(`${dir}/chart.png`)), "the sent picture differs");
+
+    const later = Date.now();
+    const t = feishu.dm(`Call the feishu_send tool once with only file="${dir}/笔记.txt". After it succeeds, reply with exactly NO_REPLY.`, { thread: pong });
+    await approveUntil("the file", () => feishu.marks(t).join() === "CheckMark");
+    const [file, extra] = feishu.posts(later).filter((p) => !p.text.startsWith("⏸"));
+    assert(!extra && file?.type === "file" && file.thread === pong && file.file.name === "笔记.txt" && String(file.file.bytes) === "notes body", JSON.stringify([file, extra]));
+    assert(!slack.posts(since).length, "something went to Slack");
+  });
+
+  await check("F15 group files: a picture and an attachment beside the @mention are saved, the picture is seen and answered in the thread; a file asked about by a quote or in its thread comes along; feishu_send posts there, also in a group without threads", async () => {
+    const since = Date.now();
+    const red = feishu.addFile("image", png(64, 64, [220, 20, 20]), "image/png");
+    const notes = feishu.addFile("file", Buffer.from("attached"));
+    const content = [[{ tag: "at", user_id: "@_user_1", user_name: "IT Bot" }, { tag: "text", text: " What single color fills the attached picture? Reply with just the color name." }], [{ tag: "img", image_key: red }]];
+    const m = feishu.at("", { msg_type: "post", content: JSON.stringify({ title: "", content, content_v2: content, files: [{ file_key: notes, file_name: "a.txt", is_folder: false }] }) });
+    await marked(m, "CheckMark");
+    const [chat] = await chats(m.message_id, false, GROUP);
+    const [frame] = await userMessages(chat.id);
+    const path = `${await home()}/inbox/feishu/${Number(m.create_time) / 1000}-image-1.png`;
+    assert(frame.includes('place="channel"') && frame.includes(`\n[image]\n[file: a.txt]\n[file: ${path}, image/png, `) && readFileSync(path).equals(feishu.files.get(red).bytes), frame);
+    assert(readFileSync(path.replace("image-1.png", "a.txt"), "utf8") === "attached", "the attachment was not saved");
+    const [answer, extra] = feishu.posts(since);
+    assert(!extra && answer?.chat === GROUP && answer.thread === m.message_id && /red/i.test(answer.text), JSON.stringify([answer, extra]));
+
+    // A file cannot carry an @mention: the message or thread that asks about it brings it.
+    const report = () => feishu.dm("", { chat_id: GROUP, msg_type: "file", content: JSON.stringify({ file_key: feishu.addFile("file", Buffer.from("the code is teal-77")), file_name: "report.txt" }) });
+    for (const about of ["quote", "thread"]) {
+      const file = report();
+      const ask = feishu.at("Which code does the attached file give? Read it and reply with the code only.", { [about]: file.message_id });
+      await marked(ask, "CheckMark");
+      const [opened] = await chats(about === "quote" ? ask.message_id : file.message_id, false, GROUP);
+      const [asked] = await userMessages(opened.id);
+      const saved = `${await home()}/inbox/feishu/${Number(file.create_time) / 1000}-report.txt`;
+      assert(asked.includes(`[owner] [file: report.txt]\n[file: ${saved}, `) && asked.indexOf(saved) < asked.indexOf("</context>"), asked);
+      assert(/teal-77/.test(feishu.posts(ask.at).at(-1)?.text), JSON.stringify(feishu.posts(ask.at)));
+    }
+
+    const send = `Call the feishu_send tool once with only file="${await home()}/笔记.txt". After it succeeds, reply with exactly NO_REPLY.`;
+    const sent = async (message) => {
+      await approveUntil("the file", () => feishu.marks(message).join() === "CheckMark");
+      const [file, more] = feishu.posts(message.at).filter((p) => !p.text.startsWith("⏸"));
+      assert(!more && file?.type === "file" && file.chat === message.chat_id && String(file.file.bytes) === "notes body", JSON.stringify([file, more]));
+      return file;
+    };
+    assert((await sent(feishu.at(send, { thread: m.message_id }))).thread === m.message_id, "the file left the thread");
+    const plain = feishu.at(send, { chat_id: PLAIN_GROUP });
+    const file = await sent(plain);
+    assert(!file.thread && file.reply === plain.message_id, JSON.stringify(file));
+  });
+
+  await check("F16 daemon restart with no client: connects by itself, a redelivered message is not answered again, idle chats are archived", async () => {
     const m = feishu.dm("Reply with exactly before and nothing else.");
     await marked(m, "CheckMark");
     await client.close();

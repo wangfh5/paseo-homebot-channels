@@ -2,12 +2,12 @@
 // driven through the fake Slack. Never touches ~/.paseo or slack.com. Usage: node test/it.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { crc32, deflateSync } from "node:zlib";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_ID, BOT_USER, CHAN, DM, NOT_IN, TEAM, startFakeSlack } from "./fake-slack.mjs";
+import { png } from "./png.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN = resolve(HERE, "..");
@@ -54,7 +54,12 @@ async function until(what, fn, ms = 90_000) {
   }
 }
 const results = [];
+// IT_PART=1 or 2 runs half of the checks, so that both halves can run at once; the setup is in both.
+const SETUP = /^I[0-3] /;
+const PART_2 = /^I(16|17|18|19|20|23) /;
+const { IT_PART } = process.env;
 async function check(name, fn) {
+  if (IT_PART && !SETUP.test(name) && PART_2.test(name) !== (IT_PART === "2")) return;
   const t = Date.now();
   try {
     await fn();
@@ -110,23 +115,6 @@ async function approveUntil(what, done, ms = 180_000) {
     },
     ms,
   );
-}
-/** A solid-color PNG, for the picture check. */
-function png(w, h, rgb) {
-  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3).map((_, i) => rgb[i % 3])]);
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([len, body, crc]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr.set([8, 2], 8);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(Array(h).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 let bot;
 let home;

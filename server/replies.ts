@@ -33,7 +33,7 @@ const done = new Set<string>();
 const waiting = new Set<string>();
 
 /** A run's target, read from its prompt (the first user message), not from the turn that just ended. */
-const scheduledTarget = async (run: Running<FullPlatform>, paseo: PaseoApi, agent: PluginHookAgent) => run.platform.scheduleTarget((await userText(paseo, agent.id, "first")) ?? "");
+const scheduledTarget = async (run: Running, paseo: PaseoApi, agent: PluginHookAgent) => run.platform.scheduleTarget((await userText(paseo, agent.id, "first")) ?? "");
 
 const steeredText = async (paseo: PaseoApi, agentId: string, turnId: string) =>
   steeredBefore((await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 50, wholeTurns: true })).entries, turnId);
@@ -140,7 +140,7 @@ export async function permissionBefore(paseo: PaseoApi, agent: PluginHookAgent, 
 }
 
 /** "here": the conversation of the current turn; for a scheduled run, its target; else the owner's DM. "dm": that DM. */
-export async function destination(paseo: PaseoApi, agent: PluginHookAgent, run: Running<FullPlatform>, to: "here" | "dm"): Promise<{ channel: string; threadId?: string }> {
+export async function destination(paseo: PaseoApi, agent: PluginHookAgent, run: Running, to: "here" | "dm"): Promise<{ channel: string; threadId?: string }> {
   if (to === "here") {
     const frame = framesIn(userTexts((await readTurn(paseo, agent.id, null)) ?? [])).findLast((f) => f.source === run.platform.source);
     if (frame) return splitThread(frame.thread);

@@ -25,6 +25,8 @@ export async function startFakeFeishu() {
     messages: new Map(),
     /** Cards that were refused. */
     refused: [],
+    /** Uploaded pictures and files, and those in messages, by key. */
+    files: new Map(),
     /** Events the plugin acknowledged, by message ID, with the milliseconds it took. */
     acks: new Map(),
     sockets: new Set(),
@@ -41,7 +43,14 @@ export async function startFakeFeishu() {
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const raw = Buffer.concat(chunks);
+    // Read by hand: the SDK sends the bytes without a file name, which FormData would decode as text.
+    const boundary = /^multipart\/form-data; boundary=(.*)$/.exec(req.headers["content-type"] ?? "")?.[1];
+    const form = boundary && new Map(raw.toString("latin1").split(`--${boundary}`).slice(1, -1).map((part) => {
+      const at = part.indexOf("\r\n\r\n");
+      return [/name="([^"]*)"/.exec(part.slice(0, at))[1], Buffer.from(part.slice(at + 4, -2), "latin1")];
+    }));
+    const body = raw.length && !form ? JSON.parse(raw.toString()) : {};
     const url = new URL(req.url, "http://fake");
     const path = url.pathname.replace("/open-apis/", "");
     const send = (data, status = 200) => {
@@ -56,6 +65,15 @@ export async function startFakeFeishu() {
       return ok({ URL: `ws://127.0.0.1:${server.address().port}/ws?device_id=1&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 1, ReconnectNonce: 1 } });
     }
     if (req.headers.authorization !== "Bearer t-fake") return refuse(99991663, "Invalid access token");
+    if (form) {
+      const kind = path === "im/v1/images" ? "image" : "file";
+      const bytes = form.get(kind);
+      if (!bytes.length) return refuse(234010, "File's size can't be 0.");
+      if (kind === "image" && !/^(\x89PNG|\xff\xd8|GIF8)/.test(bytes.toString("latin1", 0, 4))) return refuse(234011, "Can't regonnize the image format.");
+      const key = `${kind}_up${++seq}`;
+      fake.files.set(key, { kind, bytes, name: form.get("file_name")?.toString() });
+      return ok({ [`${kind}_key`]: key });
+    }
     if (path === "bot/v3/info") return send({ code: 0, msg: "ok", bot: { open_id: BOT, app_name: "IT Bot" } });
     if (path.startsWith("im/v1/chats/")) return path.endsWith(GROUP) ? ok({ name: "Lab" }) : refuse(232011, "Operator can NOT be out of the chat.");
     const [, , , id, what, reactionId] = path.split("/");
@@ -69,9 +87,13 @@ export async function startFakeFeishu() {
     if (id && !fake.messages.has(id)) return refuse(230011, "The message was withdrawn.");
     if (id && !what) {
       const m = fake.messages.get(id);
-      // From the documentation, not tried: reading a group message without the bot in it takes the same permission.
-      if (m.chat_id !== CHAT && m.sender.id !== APP_ID && !m.mentions) return refuse(230027, "Lack of necessary permissions, ext=need scope: im:message.group_msg");
       return ok({ items: [item({ ...m, mentions: m.mentions?.map((x) => ({ ...x, id: x.id.open_id })) })] });
+    }
+    if (what === "resources") {
+      const { kind, bytes, mime } = fake.messages.get(id).content.includes(reactionId) ? (fake.files.get(reactionId) ?? {}) : {};
+      if (!bytes || kind !== url.searchParams.get("type")) return refuse(234003, "File not in msg.");
+      res.writeHead(200, { "content-type": kind === "image" ? mime : "application/octet-stream" });
+      return res.end(bytes);
     }
     if (what === "reactions") {
       const { reactions } = fake.messages.get(id);
@@ -94,6 +116,15 @@ export async function startFakeFeishu() {
         fake.refused.push(text);
         return refuse(230099, `Failed to create card content, ext=${why}`);
       }
+    }
+    // As in Feishu, the message gets a key of its own, and the uploaded one does not download.
+    for (const [field, key] of Object.entries(JSON.parse(body.content))) {
+      if (!["image_key", "file_key"].includes(field)) continue;
+      const file = fake.files.get(key);
+      if (file?.kind !== body.msg_type) return refuse(230055, "The type of file upload does not match the type of message being sent.");
+      const own = `${file.kind}_msg${++seq}`;
+      fake.files.set(own, file);
+      body.content = JSON.stringify({ [field]: own, ...(file.name ? { file_name: file.name } : {}) });
     }
     const root = id && fake.messages.get(id);
     if (body.reply_in_thread && root.chat_id === PLAIN_GROUP) return refuse(230071, "The group to which the message belongs does not support reply in thread.");
@@ -145,16 +176,25 @@ export async function startFakeFeishu() {
       });
       return fake.deliver(m, { chat_type });
     },
+    /** A picture or file to put in an owner's message; returns its key. `mime`: what a picture downloads as. */
+    addFile(kind, bytes, mime) {
+      const key = `${kind === "image" ? "img" : kind}_${++seq}`;
+      fake.files.set(key, { kind, bytes, mime });
+      return key;
+    },
     /** The owner @mentions the bot in a group. */
     at: (text, { chat_id = GROUP, ...options } = {}) =>
       fake.dm(`@_user_1 ${text}`, { chat_id, mentions: [{ key: "@_user_1", id: { open_id: BOT }, name: "IT Bot" }], ...options }),
-    /** What the bot sent since then: { id, chat, type, text, thread, reply } (`thread`: the message it hangs from; `reply`: that, or the message it quotes). */
+    /** What the bot sent since then: { id, chat, type, text, file, thread, reply } (`thread`: the message it hangs from; `reply`: that, or the message it quotes). */
     posts: (since = 0) =>
       [...fake.messages.values()]
         .filter((m) => m.at >= since && m.sender.id === APP_ID)
         .map((m) => {
           const content = JSON.parse(m.content);
-          return { id: m.message_id, chat: m.chat_id, reply: m.root_id, type: m.msg_type, text: content.text ?? content.body.elements[0].content, thread: m.thread_id && m.root_id };
+          return {
+            id: m.message_id, chat: m.chat_id, reply: m.root_id, type: m.msg_type, thread: m.thread_id && m.root_id,
+            text: content.text ?? content.body?.elements[0].content ?? "", file: fake.files.get(content.image_key ?? content.file_key),
+          };
         }),
     marks: (m) => [...m.reactions.keys()],
     close: async () => {

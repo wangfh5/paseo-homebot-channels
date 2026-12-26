@@ -1,15 +1,19 @@
 import type { Client, WSClient } from "@larksuiteoapi/node-sdk";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
-import { chunk } from "../text";
+import { chunk, size } from "../text";
 import { type FeishuError, call, clientOptions, lark } from "./api";
-import { FEISHU, cardMarkdown, messageText, neutralize, parseEvent } from "./text";
+import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType, resources } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
 
 /** A card holds about 30 KB: this many Chinese characters, with room for the JSON around them. */
 const MAX_CARD = 9000;
 
+/** In MB. Feishu's documents say 30, but its API answers files above about 26 with "Internal Error". */
+const MAX_UPLOAD = 25;
 /** The group does not support threads. */
 const NO_THREADS = 230071;
 /** Among others, reading group messages that do not mention the bot: that takes `im:message.group_msg`, which the app does not ask for. */
@@ -20,26 +24,28 @@ type Item = NonNullable<NonNullable<Awaited<ReturnType<Client["im"]["message"]["
 /** Where a message goes: a chat, a person's DM, or the thread under a message. */
 type Target = { chat: string } | { user: string } | { thread: string };
 
+/** Sends one message of any type; a group without threads gets a normal reply. */
+function sendMessage(client: Client, to: Target, msg_type: string, content: object) {
+  const data = { msg_type, content: JSON.stringify(content) };
+  if ("thread" in to) {
+    const reply = (reply_in_thread: boolean) => call<{ chat_id?: string }>(() => client.im.message.reply({ path: { message_id: to.thread }, data: { ...data, reply_in_thread } }));
+    return reply(true).catch((error: FeishuError) => {
+      if (error.code !== NO_THREADS) throw error;
+      return reply(false);
+    });
+  }
+  return call<{ chat_id?: string }>(() =>
+    client.im.message.create({ params: { receive_id_type: "chat" in to ? "chat_id" : "open_id" }, data: { ...data, receive_id: "chat" in to ? to.chat : to.user } }),
+  );
+}
+
 /** Sends one Markdown card, or `markdown` as plain text when Feishu refuses the card. Returns the `chat_id` it went to. */
 export async function send(client: Client, to: Target, markdown: string): Promise<string> {
-  const post = (msg_type: string, content: object) => {
-    const data = { msg_type, content: JSON.stringify(content) };
-    if ("thread" in to) {
-      const reply = (reply_in_thread: boolean) => call<{ chat_id?: string }>(() => client.im.message.reply({ path: { message_id: to.thread }, data: { ...data, reply_in_thread } }));
-      return reply(true).catch((error: FeishuError) => {
-        if (error.code !== NO_THREADS) throw error;
-        return reply(false);
-      });
-    }
-    return call<{ chat_id?: string }>(() =>
-      client.im.message.create({ params: { receive_id_type: "chat" in to ? "chat_id" : "open_id" }, data: { ...data, receive_id: "chat" in to ? to.chat : to.user } }),
-    );
-  };
-  const sent = await post("interactive", { schema: "2.0", body: { elements: [{ tag: "markdown", content: cardMarkdown(markdown) }] } }).catch((error: FeishuError) => {
+  const sent = await sendMessage(client, to, "interactive", { schema: "2.0", body: { elements: [{ tag: "markdown", content: cardMarkdown(markdown) }] } }).catch((error: FeishuError) => {
     // No answer: the card may have arrived.
     if (error.code === null) throw error;
     console.log("[channels:feishu] card refused, sending plain text:", error.message);
-    return post("text", { text: markdown });
+    return sendMessage(client, to, "text", { text: markdown });
   });
   return sent.chat_id!;
 }
@@ -91,7 +97,7 @@ export class FeishuPlatform implements Platform {
         const { message_id, message_type, chat_type, chat_id } = event.message;
         const dropped = (why = "") => console.log(`[channels:feishu] dropped message ${message_id} (${message_type}, ${chat_type} ${chat_id})${why}`);
         const receive = (self?: string) => {
-          const message = parseEvent(event, self);
+          const message = parseEvent(event, (messageId, file, max) => this.download(messageId, file, max), self);
           if (message) this.onMessage(message);
           else dropped();
         };
@@ -120,6 +126,53 @@ export class FeishuPlatform implements Platform {
 
   async post(channel: string, markdown: string, threadId?: string) {
     for (const part of chunk(neutralize(markdown), MAX_CARD)) await send(this.client, threadId ? { thread: threadId } : { chat: channel }, part);
+  }
+
+  /** Uploads before posting the comment, so that a refused file leaves nothing behind. */
+  async upload(channel: string, path: string, threadId?: string, comment?: string) {
+    const name = basename(path);
+    const picture = isPicture(path);
+    const limit = picture ? 10 : MAX_UPLOAD;
+    const info = await stat(path);
+    if (!info.isFile() || !info.size) throw new Error(`${path} is not a regular file with content`);
+    if (info.size > limit * 1024 * 1024) throw new Error(`${name} is ${size(info.size)}; Feishu takes ${picture ? "pictures" : "files"} of at most ${limit} MB`);
+    const bytes = await readFile(path);
+    const key = await call(() =>
+      this.client.request<{ code?: number; msg?: string; data?: { image_key?: string; file_key?: string } }>({
+        method: "POST",
+        url: `/open-apis/im/v1/${picture ? "images" : "files"}`,
+        headers: { "Content-Type": "multipart/form-data" },
+        // "stream" takes any file; audio and video types would need message types of their own.
+        data: picture ? { image_type: "message", image: bytes } : { file_type: "stream", file_name: name, file: bytes },
+        timeout: 300_000,
+      }),
+    );
+    if (comment) await this.post(channel, comment, threadId);
+    await sendMessage(this.client, threadId ? { thread: threadId } : { chat: channel }, picture ? "image" : "file", key);
+  }
+
+  private async download(messageId: string, { key, type, name }: Resource, max: number) {
+    const { data: bytes, headers } = await call(async () => {
+      const res = await this.client.request<{ data: Buffer; headers: Record<string, string> }>({
+        method: "GET",
+        url: `/open-apis/im/v1/messages/${messageId}/resources/${key}`,
+        params: { type },
+        responseType: "arraybuffer",
+        maxContentLength: max,
+        timeout: 120_000,
+        // The SDK's own switch: the headers too, not only the content.
+        ...{ $return_headers: true },
+      });
+      return { code: 0, data: res };
+    });
+    const mimetype = pictureType(bytes) ?? headers["content-type"]?.split(";")[0];
+    const format = type === "image" && /^image\/(\w+)/.exec(mimetype ?? "")?.[1];
+    return { bytes, mimetype, name: format ? `${name}.${format.replace("jpeg", "jpg")}` : name };
+  }
+
+  /** A schedule prompt cannot name a Feishu chat yet. */
+  scheduleTarget() {
+    return "dm";
   }
 
   async mark(_channel: string, id: string, mark: Mark) {
@@ -178,9 +231,12 @@ export class FeishuPlatform implements Platform {
   }
 
   /** `from`: this bot ("bot"), the owner, another app, or a person's `open_id`. */
-  private read({ sender, msg_type, body, mentions }: Item) {
+  private read({ message_id, create_time, sender, msg_type, body, mentions }: Item) {
     const id = sender?.id ?? "someone";
     const from = id === this.cfg.appId ? "bot" : id === this.cfg.ownerUserId ? "owner" : sender?.sender_type === "app" ? `app ${id}` : id;
-    return { from, text: messageText(msg_type ?? "", body?.content ?? "", mentions) };
+    const type = msg_type ?? "";
+    const content = body?.content ?? "";
+    const files = resources(type, content).map((file) => ({ name: file.name, download: (max: number) => this.download(message_id!, file, max) }));
+    return { from, text: messageText(type, content, mentions), ts: String(Number(create_time) / 1000), files };
   }
 }

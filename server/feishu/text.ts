@@ -1,4 +1,4 @@
-import type { IncomingMessage } from "../platform";
+import type { Download, IncomingFile, IncomingMessage } from "../platform";
 
 // Feishu's message formats, in and out. Only type imports from other files, so `node --test` loads it.
 
@@ -39,6 +39,9 @@ function postElement(e: { tag: string; text?: string; href?: string; user_id?: s
   }
 }
 
+/** What is attached below a rich-text message: Feishu lists it beside the text, in `files`. */
+const attached = (body: { files?: { file_key: string; file_name: string; is_folder?: boolean }[] }) => (body.files ?? []).map((f) => ({ ...f, tag: f.is_folder ? "folder" : "file" }));
+
 /** Every `content` in a card's JSON, in order: for the bot's own cards, their Markdown. */
 function cardTexts(node: unknown): string[] {
   if (!node || typeof node !== "object") return [];
@@ -63,11 +66,52 @@ export function messageText(type: string, content: string, mentions: Mention[] =
   if (type === "post") {
     // `content_v2` keeps lists and quotes that `content` flattens.
     const lines: Parameters<typeof postElement>[0][][] = body.content_v2 ?? body.content ?? [];
-    return named([body.title, ...lines.map((line) => line.map((e) => postElement(e, at)).join(""))].filter(Boolean).join("\n")).trim();
+    return named([body.title, ...lines.map((line) => line.map((e) => postElement(e, at)).join("")), ...attached(body).map((f) => `[${f.tag}: ${f.file_name}]`)].filter(Boolean).join("\n")).trim();
   }
   if (type === "interactive") return cardTexts(body).join("\n").trim() || placeholder(type);
   return body.file_name ? `[${type}: ${body.file_name}]` : placeholder(type);
 }
+
+/** A file in a message: its key, and the `type` the download API wants for it. */
+export interface Resource {
+  key: string;
+  type: "image" | "file";
+  /** Without an ending when only the download tells the picture's format. */
+  name: string;
+}
+
+/** The pictures and files in a message, in order. Stickers, folders and forwarded messages cannot be downloaded. */
+export function resources(type: string, content: string): Resource[] {
+  if (!["image", "file", "audio", "media", "post"].includes(type)) return [];
+  let body;
+  try {
+    body = JSON.parse(content);
+  } catch {
+    // Recalled, as in `messageText`.
+    return [];
+  }
+  const elements = type === "post" ? [...(body.content_v2 ?? body.content ?? []).flat(), ...attached(body).filter((f) => f.tag === "file")] : [{ ...body, tag: type }];
+  const found: Resource[] = [];
+  const picture = (key: string) => found.push({ key, type: "image", name: `image-${found.length + 1}` });
+  for (const e of elements) {
+    if (e.tag === "md") for (const m of (e.text ?? "").matchAll(/!\[[^\]]*\]\((img_[^)\s]+)[^)]*\)/g)) picture(m[1]);
+    else if (e.file_key) found.push({ key: e.file_key, type: "file", name: e.file_name || (e.tag === "audio" ? "audio.opus" : `video-${found.length + 1}.mp4`) });
+    else if (e.image_key) picture(e.image_key);
+  }
+  return found;
+}
+
+/** A picture's type by its first bytes, for the types a model reads: Feishu serves a picture sent as a file as plain bytes. */
+export function pictureType(bytes: Buffer) {
+  const start = bytes.toString("latin1", 0, 12);
+  if (start.startsWith("\x89PNG")) return "image/png";
+  if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (start.startsWith("GIF8")) return "image/gif";
+  return /^RIFF[^]{4}WEBP/.test(start) ? "image/webp" : undefined;
+}
+
+/** What Feishu shows as a picture when sent as one. */
+export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|heic)$/i.test(path);
 
 /** `im.message.receive_v1`, as far as it is read. */
 export interface MessageEvent {
@@ -88,12 +132,19 @@ export interface MessageEvent {
 }
 
 /** A person's direct message to the bot, or a group message that mentions it (`self`, its `open_id`); null for anything else. */
-export function parseEvent({ sender, message: m }: MessageEvent, self?: string): IncomingMessage | null {
+export function parseEvent(
+  { sender, message: m }: MessageEvent,
+  download: (messageId: string, file: Resource, max: number) => Promise<Download>,
+  self?: string,
+): IncomingMessage | null {
   const user = sender.sender_id?.open_id;
   const dm = m.chat_type === "p2p";
   const mentioned = !dm && !!self && !!m.mentions?.some((mention) => openId(mention) === self);
   if (!(dm || mentioned) || sender.sender_type !== "user" || !user) return null;
   const text = messageText(m.message_type, m.content, m.mentions, self);
+  const files = resources(m.message_type, m.content).map((file): IncomingFile => ({ name: file.name, download: (max) => download(m.message_id, file, max) }));
+  // A mention alone is fine: it may be about the message it replies to.
+  const empty = !(mentioned && !text) && !text.replace(/\[(image|video)\]/g, "").trim();
   return {
     channel: m.chat_id,
     dm,
@@ -106,9 +157,8 @@ export function parseEvent({ sender, message: m }: MessageEvent, self?: string):
     text,
     mentioned,
     underBotPost: false,
-    files: [],
-    // A mention alone is fine: it may be about the message it replies to.
-    unsupported: !(m.message_type === "text" || m.message_type === "post") || /^(\s*\[(image|video)\])+\s*$/.test(text),
+    files,
+    unsupported: !files.length && (!(m.message_type === "text" || m.message_type === "post") || empty),
   };
 }
 

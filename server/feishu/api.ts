@@ -31,10 +31,23 @@ export const clientOptions = ({ appId, appSecret, brand }: Pick<BotFeishu, "appI
   logger: silent,
 });
 
+type Refusal = { code?: number; msg?: string };
+
+/** What Feishu answered to a failed request; a download's answer comes as bytes. */
+function refusal(error: unknown): Refusal | undefined {
+  const data = (error as { response?: { data?: Refusal | Buffer } } | null)?.response?.data;
+  if (!Buffer.isBuffer(data)) return data;
+  try {
+    return JSON.parse(data.toString()) as Refusal;
+  } catch {
+    return undefined;
+  }
+}
+
 /** An SDK failure in one line. Never pass the error object on: a failed request carries the app secret. */
 export function plainError(error: unknown): string {
-  const e = error as { message?: string; description?: string; response?: { data?: { code?: number; msg?: string } } } | null;
-  const data = e?.response?.data;
+  const e = error as { message?: string; description?: string } | null;
+  const data = refusal(error);
   return data?.msg ? `${data.msg} (${data.code})` : e?.description || e?.message || "unknown error";
 }
 
@@ -61,7 +74,7 @@ const RATE_LIMITS = [99991400, 230020];
 /** Runs one SDK call and returns its data. A rate limit is retried twice. */
 export async function call<T>(request: () => Promise<{ code?: number; msg?: string; data?: T }>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
-    const res = await request().catch((error) => ({ code: (error?.response?.data?.code as number | undefined) ?? null, msg: plainError(error), data: undefined }));
+    const res = await request().catch((error) => ({ code: refusal(error)?.code ?? null, msg: plainError(error), data: undefined }));
     if (res.code === 0) return res.data as T;
     if (attempt === 3 || !RATE_LIMITS.includes(res.code ?? 0)) throw new FeishuError(res.code ?? null, res.msg ?? "unknown error");
     await new Promise((r) => setTimeout(r, attempt * 1000));
