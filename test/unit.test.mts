@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { channelArchiveMs, isNotice, lastAssistantText, steeredBefore } from "../server/bots.ts";
+import { plainError, setupError } from "../server/feishu/api.ts";
 import { SLACK, appIdOf, neutralize, normalize, slackTarget } from "../server/slack/text.ts";
 import { CUT_NOTE, chunk, framesIn, isSilent, isStopWord, lateness, sessionCommand, resolveActiveTurnBehavior, safeName, sideTitle, splitThread, threadHistory, uuidv5, wrap } from "../server/text.ts";
 
@@ -141,6 +142,16 @@ test("a turn right after a steered one answers its last message", () => {
   assert.equal(steeredBefore([...steered, e("t3", "assistant_message", "task done")], "t3"), null);
   assert.equal(steeredBefore(steered.slice(1), "t2"), null);
   assert.equal(steeredBefore(steered, "t1"), null);
+});
+
+test("Feishu failures become one line without the request, which carries the app secret", () => {
+  const failed = Object.assign(new Error("Request failed with status code 400"), { config: { data: '{"app_secret":"s3cret"}' }, response: { data: { code: 230002, msg: "Bot is not in the chat" } } });
+  assert.equal(plainError(failed), "Bot is not in the chat (230002)");
+  assert.equal(plainError(Object.assign(new Error("connect ETIMEDOUT"), { config: failed.config })), "connect ETIMEDOUT");
+  assert.equal(plainError(undefined), "unknown error");
+  assert.match(setupError({ code: "expired_token", description: "Polling timed out" }), /QR code expired/);
+  assert.match(setupError({ code: "access_denied", description: "x" }), /not approved/);
+  assert.equal(setupError({ code: "server_error", description: "try later" }), "try later");
 });
 
 test("a reply that a steered message cut in two is posted whole", () => {

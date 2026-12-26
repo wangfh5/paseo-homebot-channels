@@ -54,5 +54,9 @@
     "typescript": "^5.9.3",
     "ws": "^8.18.3",
     "zod": "^4.4.3"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.73.1",
+    "qrcode": "1.5.4"
   }
 }

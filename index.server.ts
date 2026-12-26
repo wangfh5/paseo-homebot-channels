@@ -1,11 +1,26 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { archiveIdle, botIcon } from "./server/bots";
+import { botsOf, cancelSetup, disconnect, startSetup, stopSetups, testMessage as feishuTestMessage, update } from "./server/feishu/setup";
 import { capture, closeSelfConnection, currentHandle, onFirstHandle, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
 import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
 import { verify } from "./server/slack/api";
 import { SLACK } from "./server/slack/text";
-import { botsRpc, iconRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "./shared/contract";
+import {
+  botsRpc,
+  feishuBotsRpc,
+  feishuCancelRpc,
+  feishuConnectRpc,
+  feishuDisconnectRpc,
+  feishuSettings,
+  feishuTestMessageRpc,
+  feishuUpdateRpc,
+  iconRpc,
+  linkRpc,
+  slackSettings,
+  testMessageRpc,
+  verifyRpc,
+} from "./shared/contract";
 
 export default function contribute(server: PluginServerContext) {
   setNotifications(server.notifications);
@@ -14,11 +29,19 @@ export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(slackSettings);
   const apply = (state: Awaited<ReturnType<typeof settings.read>>) => {
     if (state.status !== "ready") console.error("[channels] settings invalid; Slack stays off:", state.error);
-    setSettings(state.status === "ready" ? state.values : null);
+    setSettings({ slack: state.status === "ready" ? state.values : null });
     selfConnectSoon(anyConfigured);
   };
-  const unsubscribe = settings.subscribe(apply);
-  void settings.read().then(apply, (error) => console.error("[channels] settings read failed:", String(error)));
+  const feishu = server.registerSettings(feishuSettings);
+  const applyFeishu = (state: Awaited<ReturnType<typeof feishu.read>>) => {
+    if (state.status !== "ready") console.error("[channels] settings invalid; Feishu stays off:", state.error);
+    setSettings({ feishu: state.status === "ready" ? state.values : null });
+    selfConnectSoon(anyConfigured);
+  };
+  const unsubscribe = [settings.subscribe(apply), feishu.subscribe(applyFeishu)];
+  const readFailed = (error: unknown) => console.error("[channels] settings read failed:", String(error));
+  void settings.read().then(apply, readFailed);
+  void feishu.read().then(applyFeishu, readFailed);
   onFirstHandle(() => void sync());
 
   server.handle(botsRpc, async (_input, { paseo }) => (capture(paseo), botList(paseo)));
@@ -26,6 +49,12 @@ export default function contribute(server: PluginServerContext) {
   server.handle(linkRpc, async ({ botId, userId }, { paseo }) => (capture(paseo), link(botId, userId)));
   server.handle(iconRpc, async ({ botId }, { paseo }) => (capture(paseo), { svg: await botIcon(paseo, botId) }));
   server.handle(testMessageRpc, async ({ botId }, { paseo }) => (capture(paseo), testMessage(botId)));
+  server.handle(feishuBotsRpc, async (_input, { paseo }) => (capture(paseo), botsOf(paseo)));
+  server.handle(feishuConnectRpc, async ({ botId }, { paseo }) => (capture(paseo), startSetup(paseo, botId)));
+  server.handle(feishuCancelRpc, ({ botId }) => cancelSetup(botId));
+  server.handle(feishuUpdateRpc, ({ botId, ...change }) => update(botId, change));
+  server.handle(feishuDisconnectRpc, ({ botId }) => disconnect(botId));
+  server.handle(feishuTestMessageRpc, ({ botId }) => feishuTestMessage(botId));
   registerHooks(server);
 
   // Slack side chats idle past their bot's channels.archiveAfterHours (default 3 days) are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).
@@ -38,7 +67,8 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     clearInterval(sweep);
-    unsubscribe();
+    unsubscribe.forEach((stop) => stop());
+    stopSetups();
     closeSelfConnection();
     stopAll();
   };

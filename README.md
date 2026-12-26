@@ -14,7 +14,7 @@ paseo plugin install git:wangfh5/paseo-homebot-channels                   # add 
 paseo plugin ls                                                           # homebot-channels: running
 ```
 
-No build step and no runtime npm dependencies. Install it on the computer that runs the bot; that computer needs only outbound access to Slack (Socket Mode).
+Paseo installs the runtime dependencies with `npm ci`, so `npm` must be on the daemon's PATH. Install it on the computer that runs the bot; that computer needs only outbound access to Slack (Socket Mode) or Feishu (long connection).
 
 ## Set up a bot (about 3 minutes, per bot, on the computer that runs it)
 
@@ -46,6 +46,18 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
   <a href="assets/slack-connected.png"><img src="assets/slack-connected.png" alt="Slack settings for Atlas with While busy set to Steer" width="480"></a>
 </p>
 
+## Connect a bot to Feishu
+
+Only connecting works so far: the bot can send you a test message, but it does not answer Feishu messages yet. A bot can have Slack and Feishu connected at the same time, each with its own settings and switch.
+
+1. Open **Settings › Plugins › Homebot channels › Feishu** and press **Get QR code** on the bot's card.
+2. Scan the code with Feishu on your phone, or open the link under it, and confirm the new app. Its name, permissions and events are filled in; there is nothing to copy or paste. The code expires after the time shown.
+3. The bot sends you a message and the card shows **On**. Whoever scanned the code is the bot's owner.
+
+- Do not connect the same app anywhere else, such as on another computer or in another program: Feishu gives each message to only one of an app's connections, at random.
+- **Disconnect** deletes the credentials from this computer. The app stays in Feishu until you delete it in the developer console; connecting again creates a new one.
+- Lark (larksuite.com) accounts should work the same way but are untested.
+
 ## Schedules
 
 The plugin creates no schedules. Use `--mode auto` for bot schedules: without `--mode`, a run uses Claude's default mode (Always Ask) and waits in Paseo at every permission prompt. Put a `Slack:` line **last** in the prompt to choose where the result goes (Paseo titles runs after the first line):
@@ -63,30 +75,35 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 - Only the linked owner's messages start turns. Messages from anyone else in a thread the owner brings the bot into reach the model as context, marked as information rather than instructions; that is still untrusted text.
 - Slack chats run on the bot's main provider, model and mode (`main` in `homebot.json`; default Claude in Paseo's Auto mode) and can start workers. Anything such a chat can read, it can post to the owner's DM or to any channel the bot was invited to.
 - `slack_send` sends only files inside the bot's home or the system temp folder. That guards against accidental uploads; it is not a boundary against an agent that can copy files.
-- Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch.
+- Tokens live in this host's Paseo plugin settings; revoking them in Slack is the kill switch. The Feishu app secret lives there too; the Feishu screen never receives it.
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
-| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's settings and RPCs |
+| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's RPCs |
 | `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines |
-| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
+| `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type; `Connection` is the part that only connects |
 | `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
 | `server/hooks.ts` | `agent.open.before` (note and `slack_send`), `turn.after`, `permission.before`, workspace changes |
+| `server/feishu/platform.ts` | `FeishuPlatform`, a `Connection`: one long connection; messages are logged by ID and type, and dropped |
+| `server/feishu/setup.ts` | connecting by QR code, the Feishu settings, the card's other actions |
+| `server/feishu/api.ts` | loads the Feishu SDK; sends a message; errors without the secret |
 | `server/slack/platform.ts` | `SlackPlatform`, the one `Platform`: which events are messages, and Slack's side of each operation |
 | `server/slack/agent.ts` | what agents get while Slack is on: the Slack note and `slack_send` |
 | `server/slack/text.ts` | pure helpers: Slack markup, `Slack:` parser, app ID, mention defusing |
 | `server/slack/api.ts`, `server/slack/socket.ts` | Web API calls (posts, reactions, threads, files, Verify); one Socket Mode connection |
 | `shared/contract.ts`, `shared/manifest.ts` | settings schema and RPCs; the app manifest and scopes |
 | `client/slack-screen.tsx` | Settings › Plugins › Homebot channels › Slack, and the Explorer "Slack" tab of a bot workspace |
+| `client/feishu-screen.tsx` | the same two places for Feishu |
+| `client/common.tsx` | what both screens share |
 | `client/web.ts` | web only: renders the bot icon to a PNG download |
 | `test/` | unit tests, the fake Slack and the integration test (dev only) |
 
-No runtime dependencies: the plugin uses Node's global `WebSocket` and `fetch`. `ws` is a dev dependency of the fake Slack.
+Runtime dependencies: `@larksuiteoapi/node-sdk` (pinned) for Feishu and `qrcode` for the QR picture. Slack uses only Node's global `WebSocket` and `fetch`; `ws` is a dev dependency of the fake Slack.
 
 ## Tests
 
@@ -123,6 +140,8 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - If a thread's side chat was deleted (not archived) and the thread is not under a bot post, a reply there needs an @mention to open a new chat.
 - `slack_send` sends only files inside the bot's home or the system temp folder.
 - Long replies are posted as at most two messages, then "cut here"; the full reply is in Paseo.
+- Connecting Feishu, and changing its settings, needs the daemon to listen on TCP, like the self-connect below.
+- The bot workspace has a "Feishu" Explorer tab, but homebot's Bot panel has no button for it yet; use the settings screen.
 - Self-connect needs the daemon to listen on TCP; it reads `paseo.pid` and `local-credential` from `PASEO_HOME`.
 
 ## License

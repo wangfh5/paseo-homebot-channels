@@ -6,6 +6,9 @@
     "assets/slack-connected.png",
     "assets/slack-setup.png"
   ],
+  "build": [
+    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+  ],
   "requirements": {
     "paseo": ">=0.20.0"
   },

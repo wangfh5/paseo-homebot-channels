@@ -1,6 +1,7 @@
 import type { ActiveTurnBehavior, ConnectorStatus } from "../shared/contract";
 
-// What routing and replies need from a chat platform. One Platform is one bot's connection to it.
+// What routing and replies need from a chat platform. One Platform is one bot's connection to it. Slack is a
+// full Platform; Feishu is only a Connection so far.
 
 export interface PlatformName {
   /** In frames, labels, message ids and the inbox folder. Stored in existing chats: never change it. */
@@ -44,12 +45,18 @@ export interface IncomingFile {
 
 export type Mark = "seen" | "done" | "failed" | "stopped";
 
-export interface Platform extends PlatformName {
+/** One bot's connection to a platform: what `sync` needs to run it. */
+export interface Connection extends PlatformName {
   /** Replaced in place when only the owner fields change; see `sync`. */
-  cfg: ConnectionSettings;
+  cfg: object;
   readonly status: ConnectorStatus;
   start(): void;
   stop(): void;
+}
+
+/** A connection that chats are routed through. */
+export interface Platform extends Connection {
+  cfg: ConnectionSettings;
   /** Posts Markdown, top-level or in a thread. */
   post(channel: string, markdown: string, threadTs?: string): Promise<unknown>;
   /** Posts to a user directly and returns the DM's channel. */

@@ -1,30 +1,33 @@
 import type { PluginHookAgent, PluginNotifications } from "@getpaseo/plugin/server";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotSlack, ConnectorStatus, SlackSettings } from "../shared/contract";
+import type { BotFeishu, BotSlack, ConnectorStatus, FeishuSettings, SlackSettings } from "../shared/contract";
 import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideChatFor } from "./bots";
+import { FeishuPlatform } from "./feishu/platform";
 import { type PaseoApi, currentHandle } from "./handle";
-import type { IncomingMessage, Platform } from "./platform";
+import type { Connection, IncomingMessage, Platform } from "./platform";
 import { SlackPlatform } from "./slack/platform";
 import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, wrap } from "./text";
 
 // Which connectors run, the owner gate, and routing: top-level DMs go to their own DM chat (never the main chat),
-// each thread (in the DM or a channel) to its own side chat. The settings, `sync` and the RPCs are Slack's; from
-// "inbound" on, everything goes through `Platform`.
+// each thread (in the DM or a channel) to its own side chat. `sync` runs both platforms' connections; the
+// RPCs here are Slack's (Feishu's are in feishu/setup.ts). From "inbound" on, everything goes through `Platform`.
 
-export interface Running {
+export interface Running<P extends Connection = Platform> {
   bot: LiveBot;
   /** The connection, with its settings in `platform.cfg`. */
-  platform: Platform;
+  platform: P;
   /** Restart the connection only when these change; the owner fields update in place. */
   cfgKey: string;
   /** The latest DM while no owner is set, for "That's me". */
   claim: { userId: string; text: string } | null;
 }
 
-let settings: SlackSettings | null = null;
+/** Null until read, or when invalid. */
+const settings: { slack: SlackSettings | null; feishu: FeishuSettings | null } = { slack: null, feishu: null };
 let notifications: PluginNotifications | null = null;
-const running = new Map<string, Running>();
+/** The connections, by platform and bot: a bot may have one on each. */
+const running = { slack: new Map<string, Running>(), feishu: new Map<string, Running<Connection>>() };
 
 export const log = (...args: unknown[]) => console.log("[channels]", ...args);
 
@@ -34,77 +37,91 @@ export function setNotifications(n: PluginNotifications) {
 
 const lastNotified = new Map<string, number>();
 /** At most one Paseo notification per connection and subject per hour (the SDK key dedupes for 60 s only). */
-export function notifyOnce(run: Running, subject: string, body: string) {
+export function notifyOnce(run: Running<Connection>, subject: string, body: string) {
   const key = `${run.platform.source}:${run.bot.botId}:${subject}`;
   if (Date.now() - (lastNotified.get(key) ?? 0) < 3_600_000) return;
   lastNotified.set(key, Date.now());
   notifications?.send({ title: run.platform.name, body: body.slice(0, 200) }).catch((error) => log("notify failed:", String(error)));
 }
 
-export function setSettings(next: SlackSettings | null) {
-  settings = next;
+export function setSettings(next: Partial<typeof settings>) {
+  Object.assign(settings, next);
   void sync();
 }
 
-export const anyConfigured = () => Object.values(settings?.bots ?? {}).some((b) => b.enabled);
+export const anyConfigured = () => [settings.slack, settings.feishu].some((s) => Object.values(s?.bots ?? {}).some((b) => b.enabled));
 
-const keyOf = (cfg: BotSlack) => JSON.stringify([cfg.enabled, cfg.botToken, cfg.appToken, cfg.appId, cfg.botUserId]);
+export const feishuConfig = (botId: string): BotFeishu | undefined => settings.feishu?.bots[botId];
+export const feishuStatus = (botId: string): ConnectorStatus => running.feishu.get(botId)?.platform.status ?? { state: "off" };
+
+const slackKey = (cfg: BotSlack) => JSON.stringify([cfg.enabled, cfg.botToken, cfg.appToken, cfg.appId, cfg.botUserId]);
+const feishuKey = (cfg: BotFeishu) => JSON.stringify([cfg.appId, cfg.appSecret, cfg.brand]);
 
 /**
- * A connector runs for a bot with enabled Slack settings whose workspace is live on this daemon: tokens are
- * pasted per host and a retired or moved bot keeps nothing open. Runs on settings and workspace changes.
+ * A connector runs for a bot with enabled settings for that platform whose workspace is live on this daemon: tokens
+ * belong to one host and a retired or moved bot keeps nothing open. Runs on settings and workspace changes.
  */
 export function sync() {
   inOrder("sync", async () => {
     const paseo = currentHandle();
     if (!paseo) return;
-    const bots = settings?.bots ?? {};
     const live = new Map((await liveBots(paseo)).map((b) => [b.botId, b]));
-    for (const [botId, run] of running) {
-      const cfg = bots[botId];
-      if (!cfg?.enabled || !live.has(botId) || keyOf(cfg) !== run.cfgKey) {
-        run.platform.stop();
-        running.delete(botId);
-        log(`stopped Slack for ${botId}`);
-      } else {
-        run.platform.cfg = cfg;
-        run.bot = live.get(botId)!;
-      }
-    }
-    for (const [botId, bot] of live) {
-      const cfg = bots[botId];
-      if (!cfg?.enabled || running.has(botId)) continue;
-      const run = { bot, cfgKey: keyOf(cfg), claim: null } as Running;
-      run.platform = new SlackPlatform(
-        cfg,
-        (message) => inbound(run, message),
-        (detail) => notifyOnce(run, "fatal", `${bot.name}: ${detail}`),
-      );
-      running.set(botId, run);
-      run.platform.start();
-      log(`started Slack for ${botId}`);
-    }
+    const fatal = (run: Running<Connection>) => (detail: string) => notifyOnce(run, "fatal", `${run.bot.name}: ${detail}`);
+    syncPlatform("Slack", running.slack, settings.slack?.bots ?? {}, live, slackKey, (cfg, run) => new SlackPlatform(cfg, (message) => inbound(run, message), fatal(run)));
+    syncPlatform("Feishu", running.feishu, settings.feishu?.bots ?? {}, live, feishuKey, (cfg, run) => new FeishuPlatform(cfg, fatal(run)));
   });
 }
 
+function syncPlatform<Cfg extends { enabled: boolean }, P extends Connection>(
+  name: string,
+  running: Map<string, Running<P>>,
+  bots: Record<string, Cfg>,
+  live: Map<string, LiveBot>,
+  keyOf: (cfg: Cfg) => string,
+  create: (cfg: Cfg, run: Running<P>) => P,
+) {
+  for (const [botId, run] of running) {
+    const cfg = bots[botId];
+    if (!cfg?.enabled || !live.has(botId) || keyOf(cfg) !== run.cfgKey) {
+      run.platform.stop();
+      running.delete(botId);
+      log(`stopped ${name} for ${botId}`);
+    } else {
+      run.platform.cfg = cfg;
+      run.bot = live.get(botId)!;
+    }
+  }
+  for (const [botId, bot] of live) {
+    const cfg = bots[botId];
+    if (!cfg?.enabled || running.has(botId)) continue;
+    const run = { bot, cfgKey: keyOf(cfg), claim: null } as unknown as Running<P>;
+    run.platform = create(cfg, run);
+    running.set(botId, run);
+    run.platform.start();
+    log(`started ${name} for ${botId}`);
+  }
+}
+
 export function stopAll() {
-  for (const run of running.values()) run.platform.stop();
-  running.clear();
+  for (const runs of [running.slack, running.feishu]) {
+    for (const run of runs.values()) run.platform.stop();
+    runs.clear();
+  }
 }
 
 export async function botList(paseo: PaseoApi) {
   return (await liveBots(paseo)).map((b) => {
-    const run = running.get(b.botId);
+    const run = running.slack.get(b.botId);
     const status: ConnectorStatus = run?.platform.status ?? { state: "off" };
     return { botId: b.botId, name: b.name, slug: b.slug, status, claim: run?.claim ?? null };
   });
 }
 
 /** Slack is set up and on for this bot on this host: its chats get the Slack note. */
-export const isConfigured = (botId: string) => !!settings?.bots[botId]?.enabled;
+export const isConfigured = (botId: string) => !!settings.slack?.bots[botId]?.enabled;
 
 function mustRun(botId: string) {
-  const run = running.get(botId);
+  const run = running.slack.get(botId);
   if (!run) throw new Error("Slack is not connected for this bot on this host");
   return run;
 }
@@ -336,8 +353,8 @@ async function saveFiles(run: Running, e: IncomingMessage) {
   return { lines, images };
 }
 
-/** The connected bot an agent belongs to; workers (an agent with a parent) never post. */
+/** The Slack connection of the bot an agent belongs to; workers (an agent with a parent) never post. */
 export function runFor(agent: PluginHookAgent) {
   const hb = homebotOf(agent.metadata);
-  return hb && !agent.parentAgentId ? running.get(hb.botId) : undefined;
+  return hb && !agent.parentAgentId ? running.slack.get(hb.botId) : undefined;
 }
