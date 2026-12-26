@@ -35,13 +35,14 @@ const errors = new Map<string, string>();
 const OK = { ok: true };
 
 export async function botsOf(paseo: PaseoApi): Promise<FeishuBot[]> {
-  return (await liveBots(paseo)).map(({ botId, name }) => {
+  return (await liveBots(paseo)).map(({ botId, name, slug }) => {
     const cfg = feishuConfig(botId);
     const setup = setups.get(botId);
     const code = setup?.code;
     return {
       botId,
       name,
+      slug,
       status: feishuStatus(botId),
       settings: cfg ? { enabled: cfg.enabled, activeTurnBehavior: cfg.activeTurnBehavior, appId: cfg.appId, brand: cfg.brand } : null,
       setup: setup ? { existing: setup.existing, code: code && { url: code.url, qr: code.qr, expiresInSeconds: Math.max(0, Math.round((code.expiresAt - Date.now()) / 1000)) } } : null,

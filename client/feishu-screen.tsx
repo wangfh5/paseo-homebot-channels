@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Text, View } from "react-native";
 import { type FeishuBot, feishuBotsRpc, feishuCancelRpc, feishuConnectRpc, feishuDisconnectRpc, feishuTestMessageRpc, feishuUpdateRpc } from "../shared/contract";
-import { BotPanel, type Colors, Note, WhileBusy, message } from "./common";
+import { BotPanel, type Colors, IconAction, Note, WhileBusy, message } from "./common";
 
 /** Settings › Plugins › Homebot channels › Feishu: one card per bot that is live on this host. */
 export function FeishuScreen({ theme }: PluginSurfaceProps) {
@@ -99,6 +99,7 @@ function Connect({ bot, busy, run, colors }: StepProps) {
         disabled={busy}
         onPress={run(() => connect({ botId: bot.botId, existing: true }))}
       />
+      <IconAction bot={bot} run={run} label="App icon for Feishu (optional)" hint="Feishu does not take it over by itself. Add it in the developer console once the bot is connected." />
     </>
   );
 }
@@ -147,6 +148,7 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
         disabled={busy}
         onPress={run(() => disconnect({ botId }))}
       />
+      <IconAction bot={bot} run={run} label="App icon for Feishu (optional)" hint="Then in the developer console, linked below: Credentials & Basic Info › App icon" />
       <Note colors={colors}>
         {`DM ${bot.name} in Feishu to talk to it, or add it to a group and @mention it there. A schedule whose prompt ends with "Feishu: dm" posts its results to your DM.`}
       </Note>

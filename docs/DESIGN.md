@@ -39,7 +39,7 @@ One card per homebot bot whose workspace is live on this host:
 
 Manage: Connected switch, Send test message, Forget, and the `/invite` reminder. The screen polls `slack.bots` every 3 s.
 
-Save icon as PNG (step 1 and Manage, web only): `slack.icon` returns `<home>/icon.svg`; `client/web.ts` draws it on a 1024 px canvas and downloads `<slug>-icon-1024.png`, since Slack takes only square PNG/JPG of 512–2000 px. Native apps hide the row.
+Save icon as PNG (step 1 and Manage, web only): `bot.icon` returns `<home>/icon.svg`; `client/web.ts` draws it on a 1024 px canvas and downloads `<slug>-icon-1024.png`, since Slack takes only square PNG/JPG of 512–2000 px. Native apps hide the row. The Feishu card has the same row: `registerApp` takes an avatar only as a public URL, and the console takes PNG over 240 px and up to 2 MB.
 
 Tokens live in host-scoped plugin settings (`<paseoHome>/plugin-settings/homebot-channels/slack.json`), never in the bot folder, logs or RPC output.
 

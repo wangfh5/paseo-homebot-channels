@@ -105,9 +105,9 @@ export const linkRpc = defineRpc({
   output: z.object({ dmChannelId: z.string() }),
 });
 
-/** The bot's icon.svg, for the "Save PNG" button (Slack app icons must be PNG or JPG). */
+/** The bot's icon.svg, for the "Save icon as PNG" button of both screens. */
 export const iconRpc = defineRpc({
-  name: "slack.icon",
+  name: "bot.icon",
   input: z.object({ botId: z.string() }),
   output: z.object({ svg: z.string().nullable() }),
 });
@@ -128,6 +128,7 @@ export const feishuBotsRpc = defineRpc({
     z.object({
       botId: z.string(),
       name: z.string(),
+      slug: z.string(),
       status: statusSchema,
       /** Null when not connected. */
       settings: botFeishuSchema.pick({ enabled: true, activeTurnBehavior: true, appId: true, brand: true }).nullable(),

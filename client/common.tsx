@@ -1,8 +1,9 @@
-import { type PluginSurfaceProps, type PluginWorkspacePanelProps, useWorkspace } from "@getpaseo/plugin/client";
-import { SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { type PluginSurfaceProps, type PluginWorkspacePanelProps, useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { SettingsAction, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import type { ComponentType, ReactNode } from "react";
-import { ScrollView, Text } from "react-native";
-import type { ActiveTurnBehavior } from "../shared/contract";
+import { Platform, ScrollView, Text } from "react-native";
+import { type ActiveTurnBehavior, iconRpc } from "../shared/contract";
+import { downloadPng } from "./web";
 
 // What the Slack and Feishu screens share.
 
@@ -27,6 +28,23 @@ export function BotPanel({ theme, layout, workspaceId, Cards }: PluginWorkspaceP
 export function Note({ children, colors, tone }: { children: ReactNode; colors: Colors; tone?: "danger" | "warning" }) {
   const color = tone === "danger" ? colors.statusDanger : tone === "warning" ? colors.statusWarning : colors.foregroundMuted;
   return <Text style={{ color, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 6 }}>{children}</Text>;
+}
+
+/** Saves the bot's icon.svg as a square 1024 px PNG, which both platforms take as an app icon. Web only. */
+export function IconAction({ bot, run, label, hint }: {
+  bot: { botId: string; slug: string };
+  run: (action: () => Promise<void>) => () => void;
+  label: string;
+  hint: string;
+}) {
+  const icon = useRpc(iconRpc);
+  if (Platform.OS !== "web") return null;
+  const save = run(async () => {
+    const { svg } = await icon({ botId: bot.botId });
+    if (!svg) throw new Error("This bot has no icon.svg");
+    await downloadPng(svg, `${bot.slug}-icon-1024.png`);
+  });
+  return <SettingsAction label={label} hint={hint} actionLabel="Save icon as PNG" onPress={save} />;
 }
 
 const ACTIVE_TURN_OPTIONS: readonly { label: string; value: ActiveTurnBehavior }[] = [
