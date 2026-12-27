@@ -62,7 +62,7 @@ A Slack app created elsewhere, for example by Orca, can be reused by pasting its
 
 The Slack app asks for `chat:write`, `im:history`, `channels:history`, `groups:history`, `channels:read`, `groups:read`, `reactions:write`, `files:read` and `files:write`, and subscribes to `message.im`, `message.channels` and `message.groups`. It has no slash commands, no interactivity and no permission to post in channels it was not invited to.
 
-Requires Paseo 0.20.0 or later and the homebot plugin. Runs on the computer that hosts the bot.
+Requires Paseo 0.20.0 or later, the homebot plugin, and `npm` on the computer that hosts the bot: Paseo uses it to install the Feishu SDK. The plugin runs on that computer.
 
 ## Data and limits
 
