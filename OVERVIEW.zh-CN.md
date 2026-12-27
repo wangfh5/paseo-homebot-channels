@@ -62,7 +62,7 @@ Slack：
 
 Slack 应用申请 `chat:write`、`im:history`、`channels:history`、`groups:history`、`channels:read`、`groups:read`、`reactions:write`、`files:read` 和 `files:write`，并订阅 `message.im`、`message.channels` 和 `message.groups`。它没有斜杠命令，没有交互组件，也没有在未被邀请的频道发帖的权限。
 
-需要 Paseo 0.20.0 或更高版本，以及 homebot 插件。运行在托管 bot 的那台电脑上。
+需要 Paseo 0.20.0 或更高版本和 homebot 插件；运行 bot 的电脑上还要有 `npm`，Paseo 用它安装飞书 SDK。插件就运行在那台电脑上。
 
 ## 数据与限制
 
