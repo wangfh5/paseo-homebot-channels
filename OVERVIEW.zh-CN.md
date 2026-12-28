@@ -13,7 +13,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 - bot 忙的时候发来的消息默认直接 steer 介入当前轮（不支持原生 steer 的 harness 会改为打断重开），也可以在 **Slack → While busy** 里按 bot 切换为 Queue（排队）或 Interrupt（打断）。最终回复以 Markdown 发回，太长会拆成几段。恰好是 `NO_REPLY` 的回复不发任何东西。
 - 表情回应显示进度：Paseo 接收消息时 👀，然后 ✅（已回答或有意不回答）、❌（失败，附一行原因）或 ⏹（已停止）。
 - 一条恰好是 `stop` 或 `停`（也可以是 `!stop`）的消息会打断正在进行的一轮。Paseo 自己的停止按钮也可以。
-- **会话命令**，作为整条消息输入（如果 bot 还不在频道话题里，要在 @ 之后输入），只作用于这条私信或这个话题背后的对话：`!new`（也可以 `!clear`、`!reset`）重新开始：顶层私信对话被归档，你的下一条私信开一个新的；话题的对话则被归档，由一个新的空对话接管这个话题，和 Paseo 自己的 `/clear` 一样。`!compact` 运行 harness 自己的压缩（Claude Code、Codex、pi 和 Antigravity 上都是 `/compact`），完成后回复；harness 报告了压缩前的大小时会一并给出。这两个命令在上述 harness 上都有效。Slack 会把开头的 `/` 当作自己的命令，并且禁止在话题里用斜杠命令，所以用 `!`。
+- **会话命令**，作为整条消息输入（如果 bot 还不在频道话题里，要在 @ 之后输入），只作用于这条私信或这个话题背后的对话：`!new`（也可以 `!clear`、`!reset`）重新开始：顶层私信对话被归档，你的下一条私信开一个新的；话题的对话则被归档，由一个新的空对话接管这个话题，和 Paseo 自己的 `/clear` 一样。`!compact` 运行 harness 自己的压缩（Claude Code、Codex、pi 和 Antigravity 上都是 `/compact`），完成后回复；harness 报告了压缩前的大小时会一并给出。这两个命令在上述 harness 上都有效。`!voice` 见[语音回复](#语音回复)。Slack 会把开头的 `/` 当作自己的命令，并且禁止在话题里用斜杠命令，所以用 `!`。
 - 从 Slack 发起的一轮在等待权限时，bot 会发一行"⏸ Waiting for approval in Paseo: <工具>"。请在 Paseo 里批准；Slack 里没有批准或拒绝按钮。
 - **文件**：你发的图片会给模型看；每个文件都保存在 bot 文件夹的 `inbox/slack/` 下（每条消息最多 8 个文件，每个 20 MB），并列给对话。
 - **Worker**：对话把活交给 worker 时，结果稍后会发到同一个私信或话题里，除非你在此期间在 Paseo 应用里打过字。
@@ -30,6 +30,15 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 - 回答以 Markdown 卡片发回。bot 在你消息上的表情：打字（处理中）、绿勾（已回答）、红叉（失败）、灰色划掉的铃铛（已停止）。
 - 你发的图片和文件与 Slack 上一样处理，保存在 `inbox/feishu/`；语音和视频也作为文件保存。bot 用 `feishu_send` 工具发图片（最大 10 MB）、其他文件（最大 25 MB）和额外的消息。在群里，图片放进 @ bot 的那条消息；文件先单独发，再回复它并 @ bot。
 - 一个 bot 可以同时接 Slack 和飞书，对话互相独立；在哪边问，就在哪边答。
+
+## 语音回复
+
+默认关闭。在 bot 的 Slack 或飞书卡片上打开 **Voice replies** 后，每条回答先发文字，再补发一条语音。语音由同一台电脑上的 MiniMax 语音插件（`paseo-minimax-tts`）合成，费用计入你的 MiniMax 账户。这个插件不是必需的：没有安装，或没有填 API key 时，开关不可用并说明原因。
+
+- `!voice on` 和 `!voice off` 只改当前会话（私信，或一个话题），并会记住。`!voice last` 朗读上一条回复，语音关闭时也可以用。飞书里也可以写成 `/voice …`。
+- 超过约 1,500 字的回复不会自动朗读；关于 `!voice last` 的提示在每个会话里每天最多出现一次。
+- 报错、等待批准的提示、`NO_REPLY`、命令的回应和定时任务都不朗读。文字从不等待语音；合成失败时，Paseo 会弹出通知。
+- Slack 收到的是 MP3；飞书收到的是原生语音消息，缺少 `ffmpeg` 时改为发送 MP3 文件。
 
 ## 定时任务
 
@@ -67,7 +76,7 @@ Slack 应用申请 `chat:write`、`im:history`、`channels:history`、`groups:hi
 ## 数据与限制
 
 - Slack 的 token 和飞书的应用密钥只保存在本机的 Paseo 插件设置里，从不写进 bot 文件夹、日志或回复。连接到本机的 Paseo 应用会读写 Slack 的设置，所以 token 也会到达这些应用；飞书卡片则收不到密钥。在 Slack 里吊销 token，或在飞书开发者后台删除应用，才是真正的总开关。
-- 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 或飞书和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack、飞书以及本机 Paseo daemon 通信。
+- 主人的消息、主人把 bot 带进去的话题历史、主人的文件以及对话的回复，在 Slack 或飞书和 bot 的对话之间传递。文件保存在 bot 文件夹里（`inbox/` 已被 git 忽略）。bot 的对话跑在它主对话所用的 harness 上（Claude Code、Codex、pi 或 Antigravity），所以该 harness 的模型提供方会作为对话的一部分收到这些消息、图片和话题历史。插件本身只和 Slack、飞书以及本机 Paseo daemon 通信；使用语音回复时，MiniMax 语音插件会把回复文本发给 MiniMax。
 - 每个 bot 只放在一台主机上。第二台电脑连接同一个应用会分走一部分消息；有另一个连接时，Slack 和飞书界面都会警告。
 - 在 Slack 上，电脑关机超过约五分钟期间发来的消息会丢失。没有出现 👀 就意味着"请重发"。
 - 已知限制：不读取 Slack 消息链接；私信对话的上下文是它自己的：除了 bot 的记忆文件，它看不到你在主对话里聊过的内容。插件重启后 Slack 重新投递的消息不会被回答两次，但可能重新出现 👀。语音片段会保存为文件；模型听不到它们。

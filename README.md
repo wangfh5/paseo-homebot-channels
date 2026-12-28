@@ -80,6 +80,27 @@ To connect an app you already have, for example after **Disconnect**, press **Us
 - **Disconnect** deletes the credentials from this computer. The app stays in Feishu until you delete it in the developer console, and you can connect it again.
 - Lark (larksuite.com) accounts should work the same way but are untested.
 
+## Voice replies
+
+Optional, off by default: after each answer in text, the bot also sends it as speech. The speech is made by the [MiniMax speech](https://github.com/wangfh5/paseo-minimax-tts) plugin on the same computer, with its voice and its settings, and billed to your MiniMax account. Without that plugin everything else works as before.
+
+1. Install MiniMax speech, a version that can speak text for other plugins, and save an API key in its settings.
+2. Turn on **Voice replies** on the bot's Slack or Feishu card; each platform has its own switch. While something is missing, the switch is disabled and says what.
+
+| Command | Effect |
+| --- | --- |
+| `!voice on`, `!voice off` | Changes it for this conversation only (the DM, or one thread), whatever the switch says; kept across restarts |
+| `!voice last` | Speaks the last reply, also with voice off or when it is long (up to 10,000 characters) |
+
+In Feishu `/voice …` works too; Slack keeps a leading `/` for itself. In a Slack channel or a Feishu group, @mention the bot as for `!new`.
+
+- On Slack the voice is an MP3 that plays in place. In Feishu it is a native voice message, which needs `ffmpeg` with Opus support on the daemon's PATH; without it the MP3 comes as a file.
+- Replies over about 1,500 characters are not spoken by themselves; a hint about `!voice last` comes at most once a day per conversation. Web addresses do not count.
+- Only answers are spoken, including a worker's result that comes back to the conversation. Not spoken: errors, "Waiting for approval", `NO_REPLY`, answers to `!` commands, scheduled runs, and what the bot posts with its send tools.
+- The text never waits for the voice. When speech fails, the text stands, and Paseo shows a notification, at most one an hour per bot and platform.
+- Voices of one conversation arrive in the order of their texts, so a voice can come after the text of the next answer.
+- When MiniMax speech also reads the same chat aloud in Paseo, both use the same audio, billed once.
+
 ## Schedules
 
 The plugin creates no schedules; use Paseo's own, or ask the bot to make one. Choose where the result goes with a `Slack:` or `Feishu:` line at the **end** of the prompt (Paseo titles runs after the first line):
@@ -116,11 +137,13 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 | Path | Content |
 | --- | --- |
 | `index.server.ts` | settings, RPCs, hooks, idle-archive timer, cleanup |
-| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`, files in; Slack's RPCs |
-| `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; ⏸ lines |
+| `server/router.ts` | which connectors run, the owner gate, routing (top-level DM → its [Slack] DM chat, any thread → side chat), `!new`/`!compact`/`!voice`, files in; Slack's RPCs |
+| `server/replies.ts` | which turns post and where: frames, scheduled runs, worker results; which replies are spoken; ⏸ lines |
 | `server/platform.ts` | what the shared code needs from a chat platform: the `Platform` interface and its message type |
 | `server/send.ts` | `slack_send` and `feishu_send`: one tool, with each platform's description and channel IDs |
 | `server/bots.ts` | homebot's workspaces and `homebot.json`, the current main, side chats, turns |
+| `server/voice.ts` | voice replies: whether they can and should be made, speech from the MiniMax speech plugin, the last reply |
+| `server/settings.ts` | changing this plugin's own settings from server code |
 | `server/text.ts` | pure helpers: frame, thread history, titles, stop words and session commands, chunk, `NO_REPLY`, uuidv5 |
 | `server/handle.ts` | the Paseo handle: captured from a hook or RPC, else a self-connection |
 | `server/hooks.ts` | `agent.open.before` (the notes and send tools), `turn.after`, `permission.before`, workspace changes |
@@ -154,11 +177,13 @@ npm run test:it:feishu   # about 5 minutes, the same for Feishu
 IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait
 ```
 
-The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
+The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They also need `ffmpeg`. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
 `test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
 `test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, groups, threads, quotes, marks, refused cards, files both ways, scheduled runs (also with Slack off), a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
+
+Voice replies are tested against `test/fake-tts`, a stand-in for the MiniMax speech plugin that plays a tone, so the tests cost nothing at MiniMax.
 
 Three environment variables are **test only**; production daemons never set them. The daemon passes its environment to the plugin process.
 
@@ -188,6 +213,8 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - In a Feishu group without threads the bot answers with a plain reply, and every @mention there gets a chat of its own.
 - If the message a Feishu thread hangs from was recalled, the reply there cannot be posted; it is in Paseo.
 - Connecting Feishu, and changing its settings, needs the daemon to listen on TCP, like the self-connect below.
+- Voice replies and `!voice` need the daemon to listen on TCP as well.
+- In a Feishu group without threads every @mention is a conversation of its own, so `!voice on` has no lasting effect there; use the switch.
 - Self-connect needs the daemon to listen on TCP; it reads `paseo.pid` and `local-credential` from `PASEO_HOME`.
 
 ## License
