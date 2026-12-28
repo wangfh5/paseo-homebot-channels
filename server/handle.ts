@@ -73,11 +73,11 @@ async function openClient(reconnect: boolean) {
   return { client, createPaseoApi, listen };
 }
 
-/** Calls one of this plugin's own RPCs through the daemon. The SDK lets server code read settings; writing them takes the settings RPC. */
-export async function callSelf(method: string, input: object): Promise<unknown> {
+/** Calls an RPC of a plugin on this daemon, this one's own included. */
+export async function callPlugin(pluginId: string, method: string, input: object): Promise<unknown> {
   const { client } = await openClient(false);
   try {
-    return await client.invokePluginRpc("homebot-channels", method, input);
+    return await client.invokePluginRpc(pluginId, method, input);
   } finally {
     await client.close();
   }

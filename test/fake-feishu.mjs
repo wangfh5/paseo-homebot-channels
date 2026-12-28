@@ -84,7 +84,8 @@ export async function startFakeFeishu() {
       if (!bytes.length) return refuse(234010, "File's size can't be 0.");
       if (kind === "image" && !/^(\x89PNG|\xff\xd8|GIF8)/.test(bytes.toString("latin1", 0, 4))) return refuse(234011, "Can't regonnize the image format.");
       const key = `${kind}_up${++seq}`;
-      fake.files.set(key, { kind, bytes, name: form.get("file_name")?.toString() });
+      const [type, duration] = ["file_type", "duration"].map((field) => form.get(field)?.toString());
+      fake.files.set(key, { kind, bytes, name: form.get("file_name")?.toString(), type, duration });
       return ok({ [`${kind}_key`]: key });
     }
     if (path === "event/v1/connection") return ok({ online_instance_cnt: fake.online });
@@ -136,7 +137,8 @@ export async function startFakeFeishu() {
     for (const [field, key] of Object.entries(JSON.parse(body.content))) {
       if (!["image_key", "file_key"].includes(field)) continue;
       const file = fake.files.get(key);
-      if (file?.kind !== body.msg_type) return refuse(230055, "The type of file upload does not match the type of message being sent.");
+      // An Opus file goes as `audio`, and only as that.
+      if ((file?.type === "opus" ? "audio" : file?.kind) !== body.msg_type) return refuse(230055, "The type of file upload does not match the type of message being sent.");
       const own = `${file.kind}_msg${++seq}`;
       fake.files.set(own, file);
       body.content = JSON.stringify({ [field]: own, ...(file.name ? { file_name: file.name } : {}) });

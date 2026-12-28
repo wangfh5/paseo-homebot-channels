@@ -1,0 +1,6 @@
+{
+  "id": "paseo-minimax-tts",
+  "name": "Fake speech",
+  "description": "Test only: stands in for the MiniMax speech plugin, without MiniMax.",
+  "requirements": { "paseo": ">=0.20.0" }
+}

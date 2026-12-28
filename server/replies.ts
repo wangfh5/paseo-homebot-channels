@@ -6,9 +6,10 @@ import { type TurnEntry, homebotOf, isNotice, lastAssistantText, readTurn, setDe
 import type { PaseoApi } from "./handle";
 import { FEISHU, feishuTarget } from "./feishu/text";
 import type { PlatformName } from "./platform";
-import { type Running, firstTime, log, notifyOnce, runsFor } from "./router";
+import { type Running, firstTime, inOrder, log, notifyOnce, runsFor } from "./router";
 import { SLACK, slackTarget } from "./slack/text";
-import { type FrameHeader, byPlatform, framesIn, isSilent, splitThread } from "./text";
+import { type FrameHeader, byPlatform, framesIn, isSilent, splitThread, spokenLength } from "./text";
+import { MAX_SPEECH, plainReason, sendVoice, speech, voiceOn } from "./voice";
 
 // Which turns post to the chat platform and where, read from the turn itself: frames reply to their conversation,
 // a scheduled run to its prompt's target lines, a worker result to the conversation that asked for it. A bot
@@ -18,6 +19,39 @@ async function postEach(run: Running, threads: Iterable<string>, text: string) {
   for (const thread of new Set(threads)) {
     const { channel, threadId } = splitThread(thread);
     await run.platform.post(channel, text, threadId);
+  }
+}
+
+/** Longer replies are spoken only when asked: at this length speech takes about five minutes to hear. */
+const MAX_AUTO_SPEECH = 1500;
+const hintedAt = new Map<string, number>();
+
+/**
+ * Speaks a reply that was just posted, where the owner wants that. Never awaited, and a failure reaches the owner only as
+ * a notification in Paseo. Voices of one conversation come in the order of their texts, also when a new turn overtakes one.
+ */
+function speakReply(run: Running, threads: Iterable<string>, text: string) {
+  const { platform, bot } = run;
+  const length = spokenLength(text);
+  for (const thread of length ? new Set(threads) : []) {
+    const wanted = () => voiceOn(platform.cfg, thread);
+    if (!wanted()) continue;
+    inOrder(`voice:${bot.botId}:${thread}`, async () => {
+      try {
+        if (length > MAX_AUTO_SPEECH || text.length > MAX_SPEECH) {
+          // At most once a day per conversation: the owner knows by then.
+          if (Date.now() - (hintedAt.get(thread) ?? 0) < 86_400_000) return;
+          hintedAt.set(thread, Date.now());
+          return await postEach(run, [thread], "🔇 Long replies are not spoken by themselves. Send `!voice last` to hear this one.");
+        }
+        // Asked again each time: `!voice off` also stops what is still waiting.
+        const mp3 = wanted() && (await speech(text));
+        if (mp3 && wanted()) await sendVoice(platform, thread, mp3);
+      } catch (error) {
+        console.error("[channels] voice reply not sent:", plainReason(error));
+        notifyOnce(run, "voice", `No voice reply from ${bot.name}: ${plainReason(error)}`);
+      }
+    });
   }
 }
 
@@ -76,7 +110,10 @@ export async function turnAfter(paseo: PaseoApi, agent: PluginHookAgent, turnId:
     const run = last && runs.find((r) => r.platform.source === last.source);
     const text = outcome.kind === "completed" ? lastAssistantText(items) : outcome.kind === "failed" ? `❌ Couldn't finish: ${failure(outcome)}` : null;
     if (run && Date.now() - Number(last.ts) * 1000 <= 86_400_000 && text) {
-      if (!isSilent(text)) await postEach(run, [last.thread], text);
+      if (!isSilent(text)) {
+        await postEach(run, [last.thread], text);
+        if (outcome.kind === "completed") speakReply(run, [last.thread], text);
+      }
       delivered = true;
     }
   }
@@ -90,7 +127,10 @@ async function replyToFrames(run: Running, items: TurnEntry[], frames: FrameHead
     const threads = frames.map((f) => f.thread);
     if (outcome.kind === "completed") {
       const text = lastAssistantText(items);
-      if (text && !isSilent(text)) await postEach(run, threads, text);
+      if (text && !isSilent(text)) {
+        await postEach(run, threads, text);
+        speakReply(run, threads, text);
+      }
     } else if (outcome.kind === "failed") {
       await postEach(run, threads, `❌ Couldn't finish: ${failure(outcome)}`);
     }

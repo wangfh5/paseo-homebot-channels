@@ -7,6 +7,7 @@ import { registerHooks } from "./server/hooks";
 import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
 import { verify } from "./server/slack/api";
 import { SLACK } from "./server/slack/text";
+import { voiceProblem } from "./server/voice";
 import {
   botsRpc,
   feishuBotsRpc,
@@ -21,6 +22,7 @@ import {
   slackSettings,
   testMessageRpc,
   verifyRpc,
+  voiceStatusRpc,
 } from "./shared/contract";
 
 export default function contribute(server: PluginServerContext) {
@@ -56,6 +58,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(feishuUpdateRpc, ({ botId, ...change }) => update(botId, change));
   server.handle(feishuDisconnectRpc, ({ botId }) => disconnect(botId));
   server.handle(feishuTestMessageRpc, ({ botId }) => feishuTestMessage(botId));
+  server.handle(voiceStatusRpc, async () => ({ problem: await voiceProblem() }));
   registerHooks(server);
 
   // Side chats idle past their bot's channels.archiveAfterHours (default 3 days) are archived (HOMEBOT_CHANNELS_IDLE_MS is test only).

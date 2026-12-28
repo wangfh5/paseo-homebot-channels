@@ -1,11 +1,13 @@
 import type { Client, WSClient } from "@larksuiteoapi/node-sdk";
+import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
+import { promisify } from "node:util";
 import type { BotFeishu, ConnectorStatus } from "../../shared/contract";
 import type { IncomingMessage, Mark, Platform } from "../platform";
 import { chunk, size } from "../text";
 import { FeishuError, call, clientOptions, connectionCount, lark } from "./api";
-import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, parseEvent, pictureType, resources } from "./text";
+import { FEISHU, type Resource, cardMarkdown, isPicture, messageText, neutralize, opusDuration, parseEvent, pictureType, resources } from "./text";
 
 const MARKS: Record<Mark, string> = { seen: "Typing", done: "CheckMark", failed: "CrossMark", stopped: "GeneralDoNotDisturb" };
 
@@ -50,6 +52,13 @@ export async function send(client: Client, to: Target, markdown: string): Promis
     return sendMessage(client, to, "text", { text: markdown });
   });
   return sent.chat_id!;
+}
+
+/** The format Feishu's documents ask for. */
+export async function toOpus(mp3: string) {
+  const opus = `${mp3}.opus`;
+  await promisify(execFile)("ffmpeg", ["-nostdin", "-loglevel", "error", "-y", "-i", mp3, "-c:a", "libopus", "-ac", "1", "-ar", "16000", opus], { timeout: 120_000 });
+  return readFile(opus);
 }
 
 /** One bot's Feishu app: its long connection and the API calls the shared code needs. */
@@ -154,18 +163,30 @@ export class FeishuPlatform implements Platform {
     if (!info.isFile() || !info.size) throw new Error(`${path} is not a regular file with content`);
     if (info.size > limit * 1024 * 1024) throw new Error(`${name} is ${size(info.size)}; Feishu takes ${picture ? "pictures" : "files"} of at most ${limit} MB`);
     const bytes = await readFile(path);
-    const key = await call(() =>
+    // "stream" takes any file; `sendVoice` sends speech.
+    const key = await this.store(picture ? "images" : "files", picture ? { image_type: "message", image: bytes } : { file_type: "stream", file_name: name, file: bytes });
+    if (comment) await this.post(channel, comment, threadId);
+    await sendMessage(this.client, threadId ? { thread: threadId } : { chat: channel }, picture ? "image" : "file", key);
+  }
+
+  private store(kind: "images" | "files", data: object) {
+    return call(() =>
       this.client.request<{ code?: number; msg?: string; data?: { image_key?: string; file_key?: string } }>({
         method: "POST",
-        url: `/open-apis/im/v1/${picture ? "images" : "files"}`,
+        url: `/open-apis/im/v1/${kind}`,
         headers: { "Content-Type": "multipart/form-data" },
-        // "stream" takes any file; audio and video types would need message types of their own.
-        data: picture ? { image_type: "message", image: bytes } : { file_type: "stream", file_name: name, file: bytes },
+        data,
         timeout: 300_000,
       }),
     );
-    if (comment) await this.post(channel, comment, threadId);
-    await sendMessage(this.client, threadId ? { thread: threadId } : { chat: channel }, picture ? "image" : "file", key);
+  }
+
+  /** A native voice message, which takes Opus; the MP3 as a file when `ffmpeg` is missing or fails. */
+  async sendVoice(channel: string, path: string, threadId?: string) {
+    const opus = await toOpus(path).catch((error: Error) => console.log("[channels:feishu] no voice message, sending the MP3 as a file:", error.message.split("\n")[0]));
+    if (!opus) return this.upload(channel, path, threadId);
+    const key = await this.store("files", { file_type: "opus", file_name: "voice-reply.opus", duration: opusDuration(opus), file: opus });
+    await sendMessage(this.client, threadId ? { thread: threadId } : { chat: channel }, "audio", key);
   }
 
   private async download(messageId: string, { key, type, name }: Resource, max: number) {

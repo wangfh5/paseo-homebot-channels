@@ -107,6 +107,11 @@ export class SlackPlatform implements Platform {
     return upload(this.cfg.botToken, channel, path, threadTs, comment);
   }
 
+  /** Slack plays an MP3 in place; apps cannot send its own kind of voice clip. */
+  sendVoice(channel: string, path: string, threadTs?: string) {
+    return this.upload(channel, path, threadTs);
+  }
+
   cannotPostHint(error: unknown) {
     if (!(error instanceof SlackError && /not_in_channel|channel_not_found|is_archived/.test(error.code))) return null;
     return `run /invite @${this.cfg.botName || "the bot"} there, or use the channel ID`;

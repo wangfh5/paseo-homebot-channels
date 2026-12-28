@@ -14,6 +14,9 @@ export interface ConnectionSettings {
   activeTurnBehavior: ActiveTurnBehavior;
   ownerUserId?: string | undefined;
   dmChannelId?: string | undefined;
+  /** See `voiceOn`. */
+  voiceReplies?: boolean | undefined;
+  voiceThreads?: Record<string, boolean> | undefined;
 }
 
 /** A message a person wrote; the platform has already dropped everything else (bots, edits, other events). */
@@ -78,6 +81,8 @@ export interface Platform extends PlatformName {
   post(channel: string, markdown: string, threadId?: string): Promise<unknown>;
   /** Sends a local file, with a comment. */
   upload(channel: string, path: string, threadId?: string, comment?: string): Promise<void>;
+  /** Sends an MP3 as a voice message, or as a file where that is not possible. */
+  sendVoice(channel: string, path: string, threadId?: string): Promise<void>;
   /** Sets a message's status reaction; the final marks replace "seen". */
   mark(channel: string, id: string, mark: Mark): Promise<void>;
   /** The messages of a thread before `beforeId`, oldest first. */

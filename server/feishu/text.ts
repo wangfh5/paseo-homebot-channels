@@ -207,3 +207,6 @@ export function cardMarkdown(markdown: string) {
 
 /** `<at id=all>` would ping people, and an unknown ID makes Feishu refuse the message; a zero-width space after `<` defuses both. */
 export const neutralize = (text: string) => text.replace(/<(?=(at|person)\b)/gi, "<\u200b");
+
+/** An Ogg Opus file's length in ms: its last page holds the number of samples so far, always at 48 kHz. */
+export const opusDuration = (bytes: Buffer) => Math.round(Number(bytes.readBigUInt64LE(bytes.lastIndexOf("OggS") + 6)) / 48);

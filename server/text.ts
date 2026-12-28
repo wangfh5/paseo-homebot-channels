@@ -110,11 +110,11 @@ export function resolveActiveTurnBehavior(text: string, configured: "steer" | "q
 export const welcome = (platform: string, bot: string) =>
   `DM me anytime; I answer from a "[${platform}] DM" chat in ${bot}'s workspace in Paseo, and a thread gets a chat of its own. Send !new to start over, !compact to shrink a long chat, stop to end a reply.`;
 
-export type SessionCommand = "new" | "compact";
-/** `!new` (or !clear, !reset) and `!compact`; "/" works too where the platform lets it through, e.g. after an @mention. */
+export type SessionCommand = "new" | "compact" | "voice on" | "voice off" | "voice last";
+/** `!new` (or !clear, !reset), `!compact` and `!voice on|off|last`; "/" works too where the platform lets it through, e.g. after an @mention. */
 export function sessionCommand(text: string): SessionCommand | null {
-  const word = /^[!！/](new|clear|reset|compact)$/i.exec(text.trim())?.[1]?.toLowerCase();
-  return !word ? null : word === "compact" ? "compact" : "new";
+  const word = /^[!！/](new|clear|reset|compact|voice\s+(?:on|off|last))$/i.exec(text.trim())?.[1]?.toLowerCase().replace(/\s+/, " ");
+  return !word ? null : word === "clear" || word === "reset" ? "new" : (word as SessionCommand);
 }
 
 /** "12m" when a message is more than 2 minutes old on arrival. */
@@ -129,6 +129,10 @@ export function lateness(ts: string, now = Date.now()) {
 /** True when a reply means "stay silent": NO_REPLY alone, give or take markdown or HTML wrappers and punctuation. */
 export const isSilent = (text?: string | null) =>
   !!text && /^[\s*_~`"'>#.,!?。！？…]*NO_REPLY[\s*_~`"'.,!?。！？…]*$/.test(text.replace(/<\/?[a-z][^>]*>/gi, ""));
+
+/** About how many characters of a reply would be read out: without web addresses, which speech shortens. 0 when it has no words. */
+export const spokenLength = (text: string) =>
+  /[\p{L}\p{N}]/u.test(text) ? text.replace(/\]\([^)\s]*\)|https?:\/\/[!-~]+/g, "").trim().length : 0;
 
 export const CUT_NOTE = "_… cut here. The full reply is in Paseo._";
 

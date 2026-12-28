@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { APP_ID, APP_SECRET, CHAT, GROUP, NOT_IN, OWNER, PLAIN_GROUP, startFakeFeishu } from "./fake-feishu.mjs";
 import * as slackIds from "./fake-slack.mjs";
 import { png } from "./png.mjs";
+import { tone } from "./tone.mjs";
 
 const PLUGIN = resolve(import.meta.dirname, "..");
 const HOMEBOT = resolve(process.env.HOMEBOT_DIR || resolve(PLUGIN, "../paseo-homebot"));
@@ -47,7 +48,7 @@ const assert = (ok, msg) => {
 };
 const results = [];
 // IT_PART=1 or 2 runs a part of the checks, so that both can run at once: 2 has Slack too and the scheduled runs.
-const PART_2 = /^F(9|10|17|18|19|20) /;
+const PART_2 = /^F(9|10|17|18|19|20|23) /;
 const { IT_PART } = process.env;
 async function check(name, fn) {
   if (IT_PART && !name.startsWith("F0 ") && PART_2.test(name) !== (IT_PART === "2")) return;
@@ -74,6 +75,12 @@ async function connect() {
   paseo = createPaseoApi(client);
 }
 const rpc = (plugin, method, input = {}) => client.invokePluginRpc(plugin, method, input);
+const feishuCfg = { enabled: true, activeTurnBehavior: "steer", appId: APP_ID, appSecret: APP_SECRET, brand: "feishu", ownerUserId: OWNER, dmChannelId: CHAT };
+/** Installs the stand-in for the MiniMax speech plugin, once; every text sounds like a 3-second tone. */
+async function fakeSpeech(change = {}) {
+  if (!cli(["plugin", "ls", "--json"]).includes("paseo-minimax-tts")) cli(["plugin", "install", `${PLUGIN}/test/fake-tts`]);
+  return rpc("paseo-minimax-tts", "test.set", { hasKey: true, mp3: tone(3), ...change });
+}
 async function saveBot(platform, cfg, state = "on") {
   const cur = await rpc("homebot-channels", `settings.${platform}.read`);
   const res = await rpc("homebot-channels", `settings.${platform}.write`, { revision: cur.revision, values: { bots: { [bot.botId]: cfg } } });
@@ -114,7 +121,7 @@ try {
     const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
     writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, model: MODEL } }, null, 2));
     writeFileSync(`${home}/笔记.txt`, "notes body");
-    await saveBot("feishu", { enabled: true, activeTurnBehavior: "steer", appId: APP_ID, appSecret: APP_SECRET, brand: "feishu", ownerUserId: OWNER, dmChannelId: CHAT });
+    await saveBot("feishu", feishuCfg);
   });
 
   let pong;
@@ -202,6 +209,43 @@ try {
     const parts = feishu.posts(since).slice(1);
     assert(parts.length === 2 && parts.every((p) => p.type === "interactive"), `parts: ${parts.map((p) => `${p.type} ${p.text.length}`).join()}`);
     assert(parts[0].text.length > 4500 && parts[0].text.length <= 9000, `first part ${parts[0].text.length}`);
+  });
+
+  await check("F22 voice: a native voice message after the text, in its conversation and in order; an MP3 file when it cannot be converted", async () => {
+    const audio = (since) => feishu.posts(since).filter((p) => p.type === "audio");
+    await fakeSpeech({ slowMs: 12_000 });
+    await saveBot("feishu", { ...feishuCfg, voiceReplies: true });
+    let since = Date.now();
+    const slow = feishu.dm("Reply with exactly slowly-one and nothing else.");
+    await marked(slow, "CheckMark");
+    // The next turn overtakes the speech; its own waits, so that both voices come in the order of their texts.
+    const next = feishu.dm("Reply with exactly quick-two and nothing else.");
+    await marked(next, "CheckMark");
+    assert(!audio(since).length && feishu.posts(since).length === 2, `the texts waited for the voice: ${JSON.stringify(feishu.posts(since).map((p) => p.type))}`);
+    await until("both voices", () => audio(since).length === 2);
+    const { texts } = await fakeSpeech();
+    assert(/slowly-one/.test(texts.at(-2)) && /quick-two/.test(texts.at(-1)), JSON.stringify(texts));
+    for (const { file, thread } of audio(since)) {
+      assert(!thread && file.bytes.toString("latin1", 0, 4) === "OggS" && file.type === "opus", "not an Opus file in the DM");
+      assert(Number(file.duration) > 2900 && Number(file.duration) < 3200, `duration ${file.duration}`);
+    }
+    // `/voice off` for the DM only: a thread there still has the bot's switch.
+    since = Date.now();
+    await marked(feishu.dm("/voice off"), "CheckMark");
+    const quiet = feishu.dm("Reply with exactly quiet-three and nothing else.");
+    await marked(quiet, "CheckMark");
+    const threaded = feishu.dm("Reply with exactly loud-four and nothing else.", { thread: pong });
+    await until("the voice in the thread", () => audio(since).length);
+    await sleep(2000);
+    assert(audio(since).length === 1 && audio(since)[0].thread === pong, `voices: ${JSON.stringify(audio(since).map((p) => p.thread))}`);
+    await marked(threaded, "CheckMark");
+    // Not an MP3: ffmpeg refuses it, as it would be missing on another computer.
+    await fakeSpeech({ mp3: Buffer.from("no sound").toString("base64") });
+    since = Date.now();
+    await marked(feishu.dm("/voice last"), "CheckMark");
+    const [said, file] = await until("the MP3 file", () => (feishu.posts(since).length === 2 ? feishu.posts(since) : null));
+    assert(/Coming up/.test(said.text) && file.type === "file" && file.file.name === "voice-reply.mp3", JSON.stringify([said, file.type]));
+    await saveBot("feishu", feishuCfg);
   });
 
   await check("F7 a worker's result comes back to the DM; ⏸ says when a turn waits", async () => {
@@ -469,6 +513,24 @@ try {
       for (const key of ["noline", "both", "feishudm", "notin", "here"]) assert(await delivered((await runOf(key)).id), `${key} is not marked delivered`);
       assert(!(await delivered((await runOf("none")).id)), "a Feishu: none run is marked delivered");
     });
+  });
+
+  await check("F23 voice on both platforms: each speaks its own replies, and a scheduled run is not spoken", async () => {
+    await fakeSpeech();
+    await saveBot("feishu", { ...feishuCfg, voiceReplies: true });
+    await saveBot("slack", { ...slackCfg, voiceReplies: true });
+    const since = Date.now();
+    await withRuns({ silent: say("sched-voice", "Slack: dm", "Feishu: dm") }, async () => {
+      await until("the posts", () => allPosts(since).filter((p) => p.includes("sched-voice")).length === 2, 180_000);
+      const f = feishu.dm("Reply with exactly from-feishu and nothing else.");
+      await marked(f, "CheckMark");
+      await until("the voice", () => feishu.posts(since).some((p) => p.type === "audio"));
+      await sleep(3000);
+      const { texts } = await fakeSpeech();
+      assert(texts.length === 1 && /from-feishu/.test(texts[0]) && !slack.uploads.length, JSON.stringify([texts, slack.uploads.length]));
+    });
+    await saveBot("feishu", feishuCfg);
+    await saveBot("slack", slackCfg);
   });
 
   await check("F18 a scheduled run's problems go to the DM on its platform: ⏸ and ⚠️", async () => {

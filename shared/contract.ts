@@ -4,6 +4,13 @@ import { z } from "zod";
 export const activeTurnBehaviorSchema = z.enum(["steer", "queue", "interrupt"]);
 export type ActiveTurnBehavior = z.output<typeof activeTurnBehaviorSchema>;
 
+/** Both platforms' settings for speaking replies; off when unset. */
+const voiceShape = {
+  voiceReplies: z.boolean().optional(),
+  /** `!voice on` and `!voice off`, by conversation (a frame's `thread`); they win over `voiceReplies`. */
+  voiceThreads: z.record(z.string(), z.boolean()).optional(),
+};
+
 /**
  * One Slack app per bot, keyed by the homebot botId. Stored in this host's plugin settings, which the Paseo apps
  * connected to this host read and write, so the tokens reach those apps too; other hosts never see them.
@@ -23,6 +30,7 @@ export const botSlackSchema = z.object({
   ownerUserId: z.string().regex(/^[UW][A-Z0-9]{2,}$/).optional(),
   /** The owner's DM with the bot, from the "Linked" post. */
   dmChannelId: z.string().regex(/^D[A-Z0-9]+$/).optional(),
+  ...voiceShape,
 });
 
 export const slackSettings = defineSettings({
@@ -51,6 +59,7 @@ export const botFeishuSchema = z.object({
   ownerUserId: z.string(),
   /** The owner's DM with the bot (`chat_id`), from the first message to them. */
   dmChannelId: z.string().optional(),
+  ...voiceShape,
 });
 
 export const feishuSettings = defineSettings({
@@ -118,6 +127,9 @@ export const testMessageRpc = defineRpc({
   output: z.object({ ok: z.boolean() }),
 });
 
+/** Why replies cannot be spoken on this host, for the "Voice replies" switch; null when they can. */
+export const voiceStatusRpc = defineRpc({ name: "voice.status", input: z.object({}), output: z.object({ problem: z.string().nullable() }) });
+
 // --- Feishu
 
 /** The homebot bots live on this host, with their Feishu connection. Never includes the app secret. */
@@ -131,7 +143,7 @@ export const feishuBotsRpc = defineRpc({
       slug: z.string(),
       status: statusSchema,
       /** Null when not connected. */
-      settings: botFeishuSchema.pick({ enabled: true, activeTurnBehavior: true, appId: true, brand: true }).nullable(),
+      settings: botFeishuSchema.pick({ enabled: true, activeTurnBehavior: true, voiceReplies: true, appId: true, brand: true }).nullable(),
       /** A connection being set up; `code` is missing before the QR code arrives and after it was scanned. */
       setup: z.object({ existing: z.boolean(), code: z.object({ url: z.string(), qr: z.string(), expiresInSeconds: z.number() }).optional() }).nullable(),
       error: z.string().optional(),
@@ -148,7 +160,7 @@ export const feishuConnectRpc = defineRpc({ name: "feishu.connect", input: botIn
 export const feishuCancelRpc = defineRpc({ name: "feishu.cancel", input: botInput, output: ok });
 export const feishuUpdateRpc = defineRpc({
   name: "feishu.update",
-  input: botInput.extend({ enabled: z.boolean().optional(), activeTurnBehavior: activeTurnBehaviorSchema.optional() }),
+  input: botInput.extend({ enabled: z.boolean().optional(), activeTurnBehavior: activeTurnBehaviorSchema.optional(), voiceReplies: z.boolean().optional() }),
   output: ok,
 });
 export const feishuDisconnectRpc = defineRpc({ name: "feishu.disconnect", input: botInput, output: ok });

@@ -6,8 +6,10 @@ import { type LiveBot, createSideChat, homebotOf, liveBots, setDelivered, sideCh
 import { FeishuPlatform } from "./feishu/platform";
 import { type PaseoApi, currentHandle } from "./handle";
 import type { ConnectionSettings, EarlierMessage, IncomingMessage, Platform } from "./platform";
+import { saveBot } from "./settings";
 import { SlackPlatform } from "./slack/platform";
-import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, threadHistory, uuidv5, welcome, wrap } from "./text";
+import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, splitThread, threadHistory, uuidv5, welcome, wrap } from "./text";
+import { MAX_SPEECH, lastReply, plainReason, sendVoice, speech, voiceProblem } from "./voice";
 
 // Which connectors run, the owner gate, and routing: top-level DMs go to their own DM chat (never the main chat),
 // each thread (in the DM or a channel) to its own side chat. `sync` runs both platforms' connections; the
@@ -172,7 +174,7 @@ function hintUnlinked(run: Running, e: IncomingMessage) {
 
 /** Work under one key (a conversation, or "sync") runs in arrival order; different keys run in parallel. */
 const queues = new Map<string, Promise<unknown>>();
-function inOrder(key: string, fn: () => Promise<void>) {
+export function inOrder(key: string, fn: () => Promise<void>) {
   const next = (queues.get(key) ?? Promise.resolve()).then(fn).catch((error) => console.error(`[channels] ${key === "sync" ? "sync" : "delivery"} failed:`, String(error)));
   queues.set(key, next);
   void next.then(() => queues.get(key) === next && queues.delete(key));
@@ -294,8 +296,24 @@ async function compactionAfter(agentId: string): Promise<{ preTokens?: number }>
   throw new Error("no compaction happened");
 }
 
+/** `!voice on`, `off` and `last`: the answer to post, and for `last` the text to speak after it. Throws what is in the way. */
+async function voiceCommand(run: Running, command: SessionCommand, target: string | null, thread: string): Promise<{ text: string; say?: string }> {
+  const { platform, bot } = run;
+  const say = command === "voice last" && target ? await lastReply(currentHandle()!, target) : null;
+  if (command === "voice last" && !say) return { text: "Nothing to speak here yet." };
+  if (say && say.length > MAX_SPEECH) throw new Error(`this reply is longer than ${MAX_SPEECH} characters`);
+  const problem = command === "voice off" ? null : await voiceProblem();
+  if (problem) throw new Error(problem);
+  if (say) return { text: "🔊 Coming up.", say };
+  const on = command === "voice on";
+  const set = <C extends ConnectionSettings>(cfg: C | undefined) => cfg && { ...cfg, voiceThreads: { ...cfg.voiceThreads, [thread]: on } };
+  await (platform instanceof SlackPlatform ? saveBot("slack", bot.botId, set) : saveBot("feishu", bot.botId, set));
+  const place = splitThread(thread).threadId ? "this thread" : "this DM";
+  return { text: on ? `🔊 Voice replies are on in ${place}. \`!voice off\` stops them.` : `🔇 Voice replies are off in ${place}.` };
+}
+
 /**
- * `!new` and `!compact` for the chat behind this conversation (never the main chat), answered in place.
+ * `!new`, `!compact` and `!voice` for the chat behind this conversation (never the main chat), answered in place.
  * `!new` works like Paseo's own /clear on every harness: the chat is archived and a fresh one takes its place (a
  * top-level DM's next message opens it; a thread gets a new empty chat bound to it, and the newest bound chat wins).
  * `!compact` sends the harness's own /compact. These turns carry no frame, so nothing else posts from them.
@@ -304,13 +322,16 @@ async function runCommand(run: Running, e: IncomingMessage, command: SessionComm
   const paseo = currentHandle()!;
   const { platform } = run;
   const threadId = e.threadId ?? (dmChat ? undefined : e.id);
-  const verb = command === "new" ? "start over" : "compact";
+  const verb = command === "new" ? "start over" : command === "compact" ? "compact" : command === "voice last" ? "speak" : `turn ${command}`;
+  const thread = `${e.channel}:${threadId ?? ""}`;
+  let say: string | undefined;
   await platform.mark(e.channel, e.id, "seen").catch((error) => log("reaction failed:", String(error)));
   let text: string;
   let mark: "done" | "failed" = "done";
   try {
     const agent = target ? paseo.agents.ref(target) : null;
-    if (!agent) text = `Nothing to ${verb} here yet.`;
+    if (command.startsWith("voice")) ({ text, say } = await voiceCommand(run, command, target, thread));
+    else if (!agent) text = `Nothing to ${verb} here yet.`;
     else if (command === "new" && dmChat) {
       await agent.archive();
       text = `✨ Started over: your next message opens a fresh "[${platform.name}] DM" chat. The old one stays in Paseo's History.`;
@@ -330,11 +351,21 @@ async function runCommand(run: Running, e: IncomingMessage, command: SessionComm
     }
   } catch (error) {
     console.error(`[channels] !${command} failed:`, String(error));
-    text = `❌ Couldn't ${verb}: ${String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 200)}`;
+    text = `❌ Couldn't ${verb}: ${plainReason(error)}`;
     mark = "failed";
   }
   await platform.post(e.channel, text, threadId).catch((error) => log("command reply failed:", String(error)));
   await platform.mark(e.channel, e.id, mark).catch((error) => log("reaction failed:", String(error)));
+  if (!say) return;
+  const reply = say;
+  inOrder(`voice:${run.bot.botId}:${thread}`, async () => {
+    try {
+      await sendVoice(platform, thread, await speech(reply));
+    } catch (error) {
+      console.error("[channels] !voice last failed:", plainReason(error));
+      await platform.post(e.channel, `❌ Couldn't speak: ${plainReason(error)}`, threadId);
+    }
+  });
 }
 
 const MAX_FILE = 20 * 1024 * 1024;

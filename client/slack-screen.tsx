@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import type { z } from "zod";
 import { type BotSlack, botsRpc, linkRpc, slackSettings, testMessageRpc, verifyRpc } from "../shared/contract";
 import { EVENTS, FIX_SNIPPET, createAppUrl, manifestFor } from "../shared/manifest";
-import { BotPanel, type Colors, IconAction, Note, WhileBusy, message } from "./common";
+import { BotPanel, type Colors, IconAction, Note, VoiceReplies, WhileBusy, message } from "./common";
 
 type Schema = typeof slackSettings.schema;
 type Ready = Extract<SettingsState<Schema>, { status: "ready" }>;
@@ -230,6 +230,7 @@ function Manage({ bot, saved, store, run, colors }: StepProps) {
     <>
       <SettingsSwitch label="Connected" value={saved.enabled} onValueChange={(enabled) => void store({ ...saved, enabled })} />
       <WhileBusy platform="Slack" value={saved.activeTurnBehavior ?? "steer"} onChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })} />
+      <VoiceReplies value={saved.voiceReplies ?? false} onChange={(voiceReplies) => void store({ ...saved, voiceReplies })} />
       <SettingsAction label="DM the owner from the bot" actionLabel="Send test message" disabled={bot.status.state !== "on"} onPress={run(() => test({ botId: bot.botId }))} />
       <IconAction
         bot={bot}

@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_ID, BOT_USER, CHAN, DM, NOT_IN, TEAM, startFakeSlack } from "./fake-slack.mjs";
 import { png } from "./png.mjs";
+import { tone } from "./tone.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN = resolve(HERE, "..");
@@ -301,6 +302,78 @@ try {
     await marked(ts, "white_check_mark");
     assert((await dmChat()) === chat && (await userMessages(chat)).some((t) => t.includes(`ts="${ts}"`)), "the DM left its DM chat");
     assert(!(await userMessages(fresh)).some((t) => t.includes(`ts="${ts}"`)), "the DM reached the new main");
+  });
+
+  await check("I26 voice: nothing changes without the speech plugin; its state is told; then an MP3 follows the text", async () => {
+    const say = async (text, extra) => {
+      const since = Date.now();
+      const ts = fake.dm(OWNER, text, extra);
+      await marked(ts, "white_check_mark");
+      return since;
+    };
+    const uploads = (since) => fake.uploads.filter((u) => u.at >= since);
+    const voice = (since) => until("the voice", () => uploads(since)[0]);
+    const silent = async (since, posts) => {
+      await sleep(3000);
+      assert(!uploads(since).length && dmPosts(since).length === posts, `uploads ${uploads(since).length}, posts ${JSON.stringify(dmPosts(since).map((p) => p.markdown_text.slice(0, 80)))}`);
+    };
+    const problem = async () => (await rpc("homebot-channels", "voice.status")).problem;
+    const globalVoice = (on) => saveSettings((v) => (v.bots[bot.botId].voiceReplies = on));
+    const speech = (change = {}) => rpc("paseo-minimax-tts", "test.set", change);
+
+    // Without the plugin, even with the switch still on from before.
+    assert(/^Needs the MiniMax speech plugin/.test(await problem()), await problem());
+    await globalVoice(true);
+    await silent(await say("Reply with exactly no-plugin and nothing else."), 1);
+    let since = Date.now();
+    await marked(fake.dm(OWNER, "!voice on"), "x");
+    assert(/^❌ Couldn't turn voice on: Needs the MiniMax/.test(dmPosts(since)[0].markdown_text), dmPosts(since)[0].markdown_text);
+
+    cli(["plugin", "install", `${PLUGIN}/test/fake-tts`]);
+    const mp3 = tone(3);
+    await speech({ mp3, old: true, hasKey: true });
+    assert(/too old/.test(await problem()), await problem());
+    await speech({ old: false, hasKey: false });
+    assert(/no API key/.test(await problem()), await problem());
+    await silent(await say("Reply with exactly no-key and nothing else."), 1);
+    await speech({ hasKey: true });
+    assert((await problem()) === null, await problem());
+
+    since = await say("Reply with exactly spoken-one and nothing else.");
+    const first = await voice(since);
+    assert(first.channel_id === DM && !first.thread_ts && first.filename === "voice-reply.mp3" && first.bytes.toString("base64") === mp3, JSON.stringify({ ...first, bytes: first.bytes.length }));
+    await silent(await say("Reply with exactly NO_REPLY and nothing else."), 0);
+    await silent(await say("Reply with exactly voice-fails and nothing else."), 1);
+
+    // Too long: one hint, and only the first time; the owner can still ask for it.
+    const long = "Write the numbers from 1 to 600, separated by spaces, all of them. No tools, nothing else.";
+    since = await say(long);
+    await until("the hint", () => dmPosts(since).length === 2);
+    assert(/!voice last/.test(dmPosts(since)[1].markdown_text), dmPosts(since)[1].markdown_text);
+    await silent(await say(long), 1);
+    since = await say("!voice last");
+    await voice(since);
+    assert((await speech()).texts.at(-1).includes("598 599 600"), "something else was spoken");
+
+    // Off for the DM only, also after a reload; the switch still holds elsewhere, and `last` always works.
+    since = await say("!voice off");
+    assert(/^🔇 Voice replies are off in this DM/.test(dmPosts(since)[0].markdown_text), dmPosts(since)[0].markdown_text);
+    cli(["plugin", "reload", "homebot-channels"]);
+    await until("reconnected after reload", async () => fake.sockets.size === 1 && (await status())?.state === "on", 30_000);
+    await silent(await say("Reply with exactly quiet-two and nothing else."), 1);
+    since = await say("!voice last");
+    await voice(since);
+    assert(/quiet-two/.test((await speech()).texts.at(-1)), "not the last reply");
+    since = await say("Reply with exactly in-thread and nothing else.", { thread_ts: pongTs });
+    assert((await voice(since)).thread_ts === pongTs, "the voice left the thread");
+    // On for one thread only.
+    await globalVoice(false);
+    since = await say("Reply with exactly silent-thread and nothing else.", { thread_ts: pongTs });
+    await silent(since, 1);
+    await say("!voice on", { thread_ts: pongTs });
+    since = await say("Reply with exactly loud-thread and nothing else.", { thread_ts: pongTs });
+    assert((await voice(since)).thread_ts === pongTs, "no voice in the thread");
+    await silent(await say("Reply with exactly still-quiet and nothing else."), 1);
   });
 
   await check("I22 a long reply is split into two posts at a newline, nothing lost", async () => {
