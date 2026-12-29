@@ -109,7 +109,9 @@ async function approveUntil(what, done, ms = 300_000) {
 
 try {
   mkdirSync(PH, { recursive: true });
-  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` } }));
+  // Dictation is on by default and makes a daemon with a fresh home download a 482 MB speech model. It is set here because
+  // `paseo daemon start` drops PASEO_DICTATION_ENABLED.
+  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` }, features: { dictation: { enabled: false } } }));
   cli(["daemon", "start"], daemonEnv);
   cli(["plugin", "install", HOMEBOT]);
   cli(["plugin", "install", PLUGIN]);
@@ -528,7 +530,8 @@ try {
   });
 
   await check("F23 voice on both platforms: each speaks its own replies, and a scheduled run is not spoken", async () => {
-    await fakeSpeech();
+    // The stand-in keeps every text it was asked for, F22's too.
+    const before = (await fakeSpeech()).texts.length;
     await saveBot("feishu", { ...feishuCfg, voiceReplies: true });
     await saveBot("slack", { ...slackCfg, voiceReplies: true });
     const since = Date.now();
@@ -538,7 +541,7 @@ try {
       await marked(f, "CheckMark");
       await until("the voice", () => feishu.posts(since).some((p) => p.type === "audio"));
       await sleep(3000);
-      const { texts } = await fakeSpeech();
+      const texts = (await fakeSpeech()).texts.slice(before);
       assert(texts.length === 1 && /from-feishu/.test(texts[0]) && !slack.uploads.length, JSON.stringify([texts, slack.uploads.length]));
     });
     await saveBot("feishu", feishuCfg);
