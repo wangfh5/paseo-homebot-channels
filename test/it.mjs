@@ -43,6 +43,9 @@ const daemonEnv = { ...baseEnv, HOMEBOT_CHANNELS_SLACK_API: fake.api, HOMEBOT_CH
 const restartEnv = { ...daemonEnv, HOMEBOT_CHANNELS_IDLE_MS: "45000" };
 const cli = (args, env = baseEnv, home = PH) => execFileSync("paseo", [...args, "--home", home], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const cli2 = (args, env = baseEnv) => cli(args, env, PH2);
+// Dictation is on by default and makes a daemon with a fresh home download a 482 MB speech model. It is set here because
+// `paseo daemon start` drops PASEO_DICTATION_ENABLED.
+const daemonConfig = (port) => JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` }, features: { dictation: { enabled: false } } });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, ms = 90_000) {
@@ -129,7 +132,7 @@ const dmChat = async () =>
 
 try {
   mkdirSync(PH, { recursive: true });
-  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` } }));
+  writeFileSync(`${PH}/config.json`, daemonConfig(port));
   cli(["daemon", "start"], daemonEnv);
   cli(["plugin", "install", HOMEBOT]);
   cli(["plugin", "install", PLUGIN]);
@@ -712,7 +715,7 @@ try {
   await check("I24 two daemons on one app: no connector without the bot live there; with it, both warn about the split", async () => {
     const port2 = await freePort();
     mkdirSync(PH2, { recursive: true });
-    writeFileSync(`${PH2}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port2}` } }));
+    writeFileSync(`${PH2}/config.json`, daemonConfig(port2));
     cli2(["daemon", "start"], daemonEnv);
     cli2(["plugin", "install", HOMEBOT]);
     cli2(["plugin", "install", PLUGIN]);

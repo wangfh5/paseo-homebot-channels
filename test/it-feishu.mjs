@@ -109,7 +109,9 @@ async function approveUntil(what, done, ms = 300_000) {
 
 try {
   mkdirSync(PH, { recursive: true });
-  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` } }));
+  // Dictation is on by default and makes a daemon with a fresh home download a 482 MB speech model. It is set here because
+  // `paseo daemon start` drops PASEO_DICTATION_ENABLED.
+  writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` }, features: { dictation: { enabled: false } } }));
   cli(["daemon", "start"], daemonEnv);
   cli(["plugin", "install", HOMEBOT]);
   cli(["plugin", "install", PLUGIN]);
