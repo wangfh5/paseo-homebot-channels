@@ -530,7 +530,8 @@ try {
   });
 
   await check("F23 voice on both platforms: each speaks its own replies, and a scheduled run is not spoken", async () => {
-    await fakeSpeech();
+    // The stand-in keeps every text it was asked for, F22's too.
+    const before = (await fakeSpeech()).texts.length;
     await saveBot("feishu", { ...feishuCfg, voiceReplies: true });
     await saveBot("slack", { ...slackCfg, voiceReplies: true });
     const since = Date.now();
@@ -540,7 +541,7 @@ try {
       await marked(f, "CheckMark");
       await until("the voice", () => feishu.posts(since).some((p) => p.type === "audio"));
       await sleep(3000);
-      const { texts } = await fakeSpeech();
+      const texts = (await fakeSpeech()).texts.slice(before);
       assert(texts.length === 1 && /from-feishu/.test(texts[0]) && !slack.uploads.length, JSON.stringify([texts, slack.uploads.length]));
     });
     await saveBot("feishu", feishuCfg);
