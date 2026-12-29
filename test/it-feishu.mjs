@@ -239,6 +239,18 @@ try {
     await sleep(2000);
     assert(audio(since).length === 1 && audio(since)[0].thread === pong, `voices: ${JSON.stringify(audio(since).map((p) => p.thread))}`);
     await marked(threaded, "CheckMark");
+    since = Date.now();
+    await marked(feishu.dm("/voice"), "CheckMark");
+    await marked(feishu.dm("/voice", { thread: pong }), "CheckMark");
+    const usage = "\n`/voice on` or `/voice off` changes that here; `/voice last` speaks the last reply.";
+    const states = feishu.posts(since).map((p) => p.text);
+    assert(states[0] === `🔇 Voice replies are off in this DM, by its own setting.${usage}` && states[1] === `🔊 Voice replies are on in this thread, following the bot's Feishu switch.${usage}`, JSON.stringify(states));
+    // The bot writes commands with "/" here; "!" is understood as well.
+    since = Date.now();
+    await marked(feishu.dm("!voice on"), "CheckMark");
+    assert(/on in this DM\. `\/voice off` stops them/.test(feishu.posts(since)[0].text), feishu.posts(since)[0].text);
+    await marked(feishu.dm("Write the numbers from 1 to 600, separated by spaces, all of them. No tools, nothing else."), "CheckMark");
+    await until("the hint", () => feishu.posts(since).some((p) => /Send `\/voice last` to hear/.test(p.text)));
     // Not an MP3: ffmpeg refuses it, as it would be missing on another computer.
     await fakeSpeech({ mp3: Buffer.from("no sound").toString("base64") });
     since = Date.now();
@@ -260,13 +272,13 @@ try {
     assert(feishu.posts(since).every((p) => !p.thread), "something left the top-level DM");
   });
 
-  await check("F8 !compact answers in place; !new archives the chat and the next DM opens another", async () => {
+  await check("F8 !compact answers in place; /new archives the chat and the next DM opens another", async () => {
     const since = Date.now();
     const [old] = await chats("dm");
     const c = feishu.dm("!compact");
     await marked(c, "CheckMark");
     assert(/^🗜️ Compacted/.test(feishu.posts(since)[0].text), feishu.posts(since)[0].text);
-    const n = feishu.dm("!new");
+    const n = feishu.dm("/new");
     await marked(n, "CheckMark");
     assert(/^✨ Started over: .*"\[Feishu\] DM" chat/.test(feishu.posts(since)[1].text), feishu.posts(since)[1].text);
     assert(!(await chats("dm")).length, "the DM chat is still live");
@@ -598,7 +610,7 @@ try {
     for (const existing of [false, true]) {
       feishu.online = existing ? 0 : 1;
       const { settings, error, posts } = await scan(existing, SECOND_APP);
-      assert(settings?.appId === SECOND_APP && !error && posts.length === 1 && /You are its owner/.test(posts[0]), JSON.stringify([settings, error, posts]));
+      assert(settings?.appId === SECOND_APP && !error && posts.length === 1 && /You are its owner.* Send \/new to start over/.test(posts[0]), JSON.stringify([settings, error, posts]));
       await until("the second bot on", () => feishu.sockets.size === 2, 10_000);
       feishu.online = 2;
       if (existing) await until("the warning", async () => /Another program/.test((await card()).status.warning), 45_000);

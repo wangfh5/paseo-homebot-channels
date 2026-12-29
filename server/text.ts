@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PlatformName } from "./platform";
+import type { Platform, PlatformName } from "./platform";
 
 // Pure text helpers: frames out, replies back. Only type imports from other files, so `node --test` loads it.
 
@@ -107,13 +107,14 @@ export function resolveActiveTurnBehavior(text: string, configured: "steer" | "q
 }
 
 /** How to talk to the bot, for the first message on a platform. */
-export const welcome = (platform: string, bot: string) =>
-  `DM me anytime; I answer from a "[${platform}] DM" chat in ${bot}'s workspace in Paseo, and a thread gets a chat of its own. Send !new to start over, !compact to shrink a long chat, stop to end a reply.`;
+export const welcome = ({ name, commandPrefix: p }: Pick<Platform, "name" | "commandPrefix">, bot: string) =>
+  `DM me anytime; I answer from a "[${name}] DM" chat in ${bot}'s workspace in Paseo, and a thread gets a chat of its own. Send ${p}new to start over, ${p}compact to shrink a long chat, stop to end a reply.`;
 
-export type SessionCommand = "new" | "compact" | "voice on" | "voice off" | "voice last";
-/** `!new` (or !clear, !reset), `!compact` and `!voice on|off|last`; "/" works too where the platform lets it through, e.g. after an @mention. */
+export type SessionCommand = "new" | "compact" | "voice" | "voice on" | "voice off" | "voice last";
+/** `!new` (or !clear, !reset), `!compact` and `!voice on|off|last`; `!voice` alone, or with one other word (a typo), asks for its state. "/" works too where the platform lets it through, e.g. after an @mention. */
 export function sessionCommand(text: string): SessionCommand | null {
-  const word = /^[!！/](new|clear|reset|compact|voice\s+(?:on|off|last))$/i.exec(text.trim())?.[1]?.toLowerCase().replace(/\s+/, " ");
+  const word = /^[!！/](new|clear|reset|compact|voice(?:\s+\S+)?)$/i.exec(text.trim())?.[1]?.toLowerCase().replace(/\s+/, " ");
+  if (word?.startsWith("voice")) return /^voice (on|off|last)$/.test(word) ? (word as SessionCommand) : "voice";
   return !word ? null : word === "clear" || word === "reset" ? "new" : (word as SessionCommand);
 }
 

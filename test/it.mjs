@@ -329,15 +329,27 @@ try {
     await marked(fake.dm(OWNER, "!voice on"), "x");
     assert(/^❌ Couldn't turn voice on: Needs the MiniMax/.test(dmPosts(since)[0].markdown_text), dmPosts(since)[0].markdown_text);
 
+    /** What a bare `!voice` answers, which the model must not see. */
+    const told = async (text = "!voice", extra) => dmPosts(await say(text, extra))[0].markdown_text;
+    const usage = "\n`!voice on` or `!voice off` changes that here; `!voice last` speaks the last reply.";
+    assert(/^⚠️ No voice replies right now\. Needs the MiniMax/.test(await told()), "the missing plugin is not named");
+
     cli(["plugin", "install", `${PLUGIN}/test/fake-tts`]);
     const mp3 = tone(3);
     await speech({ mp3, old: true, hasKey: true });
     assert(/too old/.test(await problem()), await problem());
     await speech({ old: false, hasKey: false });
     assert(/no API key/.test(await problem()), await problem());
+    assert(/^⚠️ No voice replies right now\. .*no API key/.test(await told()), "the missing key is not named");
     await silent(await say("Reply with exactly no-key and nothing else."), 1);
     await speech({ hasKey: true });
     assert((await problem()) === null, await problem());
+    const before = (await userMessages(await dmChat())).length;
+    for (const text of ["!voice", "!voice onn"]) {
+      const answer = await told(text);
+      assert(answer === `🔊 Voice replies are on in this DM, following the bot's Slack switch.${usage}`, answer);
+    }
+    assert((await userMessages(await dmChat())).length === before, "a voice command reached the model");
 
     since = await say("Reply with exactly spoken-one and nothing else.");
     const first = await voice(since);
@@ -349,7 +361,7 @@ try {
     const long = "Write the numbers from 1 to 600, separated by spaces, all of them. No tools, nothing else.";
     since = await say(long);
     await until("the hint", () => dmPosts(since).length === 2);
-    assert(/!voice last/.test(dmPosts(since)[1].markdown_text), dmPosts(since)[1].markdown_text);
+    assert(/Send `!voice last`/.test(dmPosts(since)[1].markdown_text), dmPosts(since)[1].markdown_text);
     await silent(await say(long), 1);
     since = await say("!voice last");
     await voice(since);
@@ -360,6 +372,8 @@ try {
     assert(/^🔇 Voice replies are off in this DM/.test(dmPosts(since)[0].markdown_text), dmPosts(since)[0].markdown_text);
     cli(["plugin", "reload", "homebot-channels"]);
     await until("reconnected after reload", async () => fake.sockets.size === 1 && (await status())?.state === "on", 30_000);
+    const off = await told();
+    assert(off === `🔇 Voice replies are off in this DM, by its own setting.${usage}`, off);
     await silent(await say("Reply with exactly quiet-two and nothing else."), 1);
     since = await say("!voice last");
     await voice(since);
@@ -370,7 +384,8 @@ try {
     await globalVoice(false);
     since = await say("Reply with exactly silent-thread and nothing else.", { thread_ts: pongTs });
     await silent(since, 1);
-    await say("!voice on", { thread_ts: pongTs });
+    since = await say("!voice on", { thread_ts: pongTs });
+    assert(/on in this thread\. `!voice off` stops them/.test(dmPosts(since)[0].markdown_text), dmPosts(since)[0].markdown_text);
     since = await say("Reply with exactly loud-thread and nothing else.", { thread_ts: pongTs });
     assert((await voice(since)).thread_ts === pongTs, "no voice in the thread");
     await silent(await say("Reply with exactly still-quiet and nothing else."), 1);

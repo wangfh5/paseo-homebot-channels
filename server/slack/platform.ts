@@ -12,6 +12,7 @@ type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type"
 export class SlackPlatform implements Platform {
   readonly source = SLACK.source;
   readonly name = SLACK.name;
+  readonly commandPrefix = SLACK.commandPrefix;
   private readonly socket: SlackSocket;
 
   constructor(

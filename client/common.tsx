@@ -67,14 +67,14 @@ export function WhileBusy({ platform, value, onChange }: { platform: string; val
 }
 
 /** Can always be turned off, but on only while the MiniMax speech plugin is ready; else it says what is missing. */
-export function VoiceReplies({ value, disabled, onChange }: { value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
+export function VoiceReplies({ commandPrefix: p, value, disabled, onChange }: { commandPrefix: "!" | "/"; value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
   const status = useRpc(voiceStatusRpc);
   const { data, error } = useQuery({ queryKey: ["homebot-channels.voice"], queryFn: () => status({}), refetchInterval: 10_000 });
   const problem = error ? message(error) : data?.problem;
   return (
     <SettingsSwitch
       label="Voice replies"
-      hint={problem ?? "After each reply, also send it as speech, made and billed by your MiniMax speech plugin. !voice on or !voice off changes it for one conversation."}
+      hint={problem ?? `After each reply, also send it as speech, made and billed by your MiniMax speech plugin. ${p}voice on or ${p}voice off changes it for one conversation.`}
       value={value}
       disabled={disabled || (!value && (!data || !!problem))}
       onValueChange={onChange}

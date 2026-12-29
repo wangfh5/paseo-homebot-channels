@@ -7,6 +7,7 @@ import { readSettings, saveBot } from "../settings";
 import { welcome } from "../text";
 import { clientOptions, connectionCount, lark, plainError, setupError } from "./api";
 import { send } from "./platform";
+import { FEISHU } from "./text";
 
 // Connecting a bot by QR code, and the other actions of its Feishu card. The settings hold the app secret, so they
 // are written here and never pass through the client.
@@ -156,7 +157,7 @@ async function connect(paseo: PaseoApi, bot: LiveBot, setup: Setup) {
   await save(bot.botId, () => cfg).catch((error) => {
     throw new Error(`The app could not be saved: ${plainError(error)}. ${retry}`);
   });
-  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome("Feishu", bot.name)}`).catch((error) => {
+  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome(FEISHU, bot.name)}`).catch((error) => {
     throw new Error(`Connected, but the first message to you failed. Try "Send test message". ${plainError(error)}`);
   });
 }

@@ -74,6 +74,8 @@ export interface Platform extends PlatformName {
   cfg: ConnectionSettings;
   /** Slack's team or Feishu's app: part of the keys that bind chats to conversations. */
   readonly account: string;
+  /** How messages to the owner write the session commands; both "!" and "/" are understood everywhere. */
+  readonly commandPrefix: "!" | "/";
   readonly status: ConnectorStatus;
   start(): void;
   stop(): void;

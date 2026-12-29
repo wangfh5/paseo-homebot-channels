@@ -140,7 +140,7 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
     <>
       <SettingsSwitch label="Connected" value={settings.enabled} disabled={busy} onValueChange={(enabled) => run(() => update({ botId, enabled }))()} />
       <WhileBusy platform="Feishu" value={settings.activeTurnBehavior} onChange={(activeTurnBehavior) => run(() => update({ botId, activeTurnBehavior }))()} />
-      <VoiceReplies value={settings.voiceReplies ?? false} disabled={busy} onChange={(voiceReplies) => run(() => update({ botId, voiceReplies }))()} />
+      <VoiceReplies commandPrefix="/" value={settings.voiceReplies ?? false} disabled={busy} onChange={(voiceReplies) => run(() => update({ botId, voiceReplies }))()} />
       <SettingsAction label="Message the owner from the bot" actionLabel="Send test message" disabled={busy || bot.status.state !== "on"} onPress={run(() => test({ botId }))} />
       <SettingsAction
         label="Delete the app's credentials from this host"

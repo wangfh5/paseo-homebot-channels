@@ -70,7 +70,7 @@ To connect an app you already have, for example after **Disconnect**, press **Us
 - A plain (quote) reply stays in the DM's chat and brings the quoted message along, so "tell me more about number 3" works under a list.
 - In a group, add the bot, then @mention it: it answers in a thread under your message, from a "[Feishu] #group name" chat of that thread's own. @mention it **every time**, also inside the thread; without that Feishu does not pass the message on. @mention it in a thread someone else started and it answers there.
 - It cannot read what others write in a group: at most the message you reply to, or the first message of a thread. Paste in anything else it should know.
-- `stop` or `停`, `!new`, `!compact`, **While busy** and the idle archive work as on Slack.
+- `stop` or `停`, `/new`, `/compact`, **While busy** and the idle archive work as on Slack. Slack keeps a leading `/` for itself, so there the commands start with `!`; `!` works in Feishu too.
 - The bot's mark on your message: typing (working on it), a green check (answered), a red cross (failed) or a grey crossed-out bell (stopped).
 - Send text, pictures, files, voice messages and videos; files are saved under the bot's `inbox/feishu/`, and pictures are also shown to the model. A sticker, a card or forwarded messages get a short "can't read this kind of message". Files in a message you quote, or in the first message of a new thread, come along too.
 - In a group, put pictures in the same message as the @mention. A file goes out on its own there: reply to it with an @mention, and the bot gets the file, also one that someone else sent.
@@ -87,16 +87,17 @@ Optional, off by default: after each answer in text, the bot also sends it as sp
 1. Install MiniMax speech, a version that can speak text for other plugins, and save an API key in its settings.
 2. Turn on **Voice replies** on the bot's Slack or Feishu card; each platform has its own switch. While something is missing, the switch is disabled and says what.
 
-| Command | Effect |
+| Command (Slack: `!voice …`) | Effect |
 | --- | --- |
-| `!voice on`, `!voice off` | Changes it for this conversation only (the DM, or one thread), whatever the switch says; kept across restarts |
-| `!voice last` | Speaks the last reply, also with voice off or when it is long (up to 10,000 characters) |
+| `/voice on`, `/voice off` | Changes it for this conversation only (the DM, or one thread), whatever the switch says; kept across restarts |
+| `/voice` | Says whether voice replies are on here and why, or what is missing; changes nothing |
+| `/voice last` | Speaks the last reply, also with voice off or when it is long (up to 10,000 characters) |
 
-In Feishu `/voice …` works too; Slack keeps a leading `/` for itself. In a Slack channel or a Feishu group, @mention the bot as for `!new`.
+In a Slack channel or a Feishu group, @mention the bot as for `!new` and `/new`.
 
 - On Slack the voice is an MP3 that plays in place. In Feishu it is a native voice message, which needs `ffmpeg` with Opus support on the daemon's PATH; without it the MP3 comes as a file.
-- Replies over about 1,500 characters are not spoken by themselves; a hint about `!voice last` comes at most once a day per conversation. Web addresses do not count.
-- Only answers are spoken, including a worker's result that comes back to the conversation. Not spoken: errors, "Waiting for approval", `NO_REPLY`, answers to `!` commands, scheduled runs, and what the bot posts with its send tools.
+- Replies over about 1,500 characters are not spoken by themselves; a hint about `/voice last` comes at most once a day per conversation. Web addresses do not count.
+- Only answers are spoken, including a worker's result that comes back to the conversation. Not spoken: errors, "Waiting for approval", `NO_REPLY`, answers to commands, scheduled runs, and what the bot posts with its send tools.
 - The text never waits for the voice. When speech fails, the text stands, and Paseo shows a notification, at most one an hour per bot and platform.
 - Voices of one conversation arrive in the order of their texts, so a voice can come after the text of the next answer.
 - When MiniMax speech also reads the same chat aloud in Paseo, both use the same audio, billed once.
@@ -213,8 +214,8 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 - In a Feishu group without threads the bot answers with a plain reply, and every @mention there gets a chat of its own.
 - If the message a Feishu thread hangs from was recalled, the reply there cannot be posted; it is in Paseo.
 - Connecting Feishu, and changing its settings, needs the daemon to listen on TCP, like the self-connect below.
-- Voice replies and `!voice` need the daemon to listen on TCP as well.
-- In a Feishu group without threads every @mention is a conversation of its own, so `!voice on` has no lasting effect there; use the switch.
+- Voice replies and the voice commands need the daemon to listen on TCP as well.
+- In a Feishu group without threads every @mention is a conversation of its own, so `/voice on` has no lasting effect there; use the switch.
 - Self-connect needs the daemon to listen on TCP; it reads `paseo.pid` and `local-credential` from `PASEO_HOME`.
 
 ## License

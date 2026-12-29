@@ -9,7 +9,7 @@ import type { ConnectionSettings, EarlierMessage, IncomingMessage, Platform } fr
 import { saveBot } from "./settings";
 import { SlackPlatform } from "./slack/platform";
 import { type SessionCommand, lateness, resolveActiveTurnBehavior, safeName, sessionCommand, sideTitle, size, splitThread, threadHistory, uuidv5, welcome, wrap } from "./text";
-import { MAX_SPEECH, lastReply, plainReason, sendVoice, speech, voiceProblem } from "./voice";
+import { MAX_SPEECH, lastReply, plainReason, sendVoice, speech, voiceOn, voiceProblem } from "./voice";
 
 // Which connectors run, the owner gate, and routing: top-level DMs go to their own DM chat (never the main chat),
 // each thread (in the DM or a channel) to its own side chat. `sync` runs both platforms' connections; the
@@ -136,7 +136,7 @@ function mustRun(botId: string) {
 /** "That's me": posts to the user, which opens the DM, and returns its channel for the settings. */
 export async function link(botId: string, userId: string) {
   const run = mustRun(botId);
-  const dmChannelId = await run.platform.openDm(userId, `Linked. ${welcome("Slack", run.bot.name)}`);
+  const dmChannelId = await run.platform.openDm(userId, `Linked. ${welcome(run.platform, run.bot.name)}`);
   run.claim = null;
   return { dmChannelId };
 }
@@ -296,20 +296,27 @@ async function compactionAfter(agentId: string): Promise<{ preTokens?: number }>
   throw new Error("no compaction happened");
 }
 
-/** `!voice on`, `off` and `last`: the answer to post, and for `last` the text to speak after it. Throws what is in the way. */
+/** `!voice` (its state here), `!voice on`, `off` and `last`: the answer to post, and for `last` the text to speak after it. Throws what is in the way. */
 async function voiceCommand(run: Running, command: SessionCommand, target: string | null, thread: string): Promise<{ text: string; say?: string }> {
   const { platform, bot } = run;
   const say = command === "voice last" && target ? await lastReply(currentHandle()!, target) : null;
   if (command === "voice last" && !say) return { text: "Nothing to speak here yet." };
   if (say && say.length > MAX_SPEECH) throw new Error(`this reply is longer than ${MAX_SPEECH} characters`);
+  const place = splitThread(thread).threadId ? "this thread" : "this DM";
   const problem = command === "voice off" ? null : await voiceProblem();
+  if (command === "voice") {
+    if (problem) return { text: `⚠️ No voice replies right now. ${problem}` };
+    const on = voiceOn(platform.cfg, thread);
+    const why = platform.cfg.voiceThreads?.[thread] === undefined ? `following the bot's ${platform.name} switch` : "by its own setting";
+    const p = platform.commandPrefix;
+    return { text: `${on ? "🔊" : "🔇"} Voice replies are ${on ? "on" : "off"} in ${place}, ${why}.\n\`${p}voice on\` or \`${p}voice off\` changes that here; \`${p}voice last\` speaks the last reply.` };
+  }
   if (problem) throw new Error(problem);
   if (say) return { text: "🔊 Coming up.", say };
   const on = command === "voice on";
   const set = <C extends ConnectionSettings>(cfg: C | undefined) => cfg && { ...cfg, voiceThreads: { ...cfg.voiceThreads, [thread]: on } };
   await (platform instanceof SlackPlatform ? saveBot("slack", bot.botId, set) : saveBot("feishu", bot.botId, set));
-  const place = splitThread(thread).threadId ? "this thread" : "this DM";
-  return { text: on ? `🔊 Voice replies are on in ${place}. \`!voice off\` stops them.` : `🔇 Voice replies are off in ${place}.` };
+  return { text: on ? `🔊 Voice replies are on in ${place}. \`${platform.commandPrefix}voice off\` stops them.` : `🔇 Voice replies are off in ${place}.` };
 }
 
 /**

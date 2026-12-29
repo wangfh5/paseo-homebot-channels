@@ -13,7 +13,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 - bot 忙的时候发来的消息默认直接 steer 介入当前轮（不支持原生 steer 的 harness 会改为打断重开），也可以在 **Slack → While busy** 里按 bot 切换为 Queue（排队）或 Interrupt（打断）。最终回复以 Markdown 发回，太长会拆成几段。恰好是 `NO_REPLY` 的回复不发任何东西。
 - 表情回应显示进度：Paseo 接收消息时 👀，然后 ✅（已回答或有意不回答）、❌（失败，附一行原因）或 ⏹（已停止）。
 - 一条恰好是 `stop` 或 `停`（也可以是 `!stop`）的消息会打断正在进行的一轮。Paseo 自己的停止按钮也可以。
-- **会话命令**，作为整条消息输入（如果 bot 还不在频道话题里，要在 @ 之后输入），只作用于这条私信或这个话题背后的对话：`!new`（也可以 `!clear`、`!reset`）重新开始：顶层私信对话被归档，你的下一条私信开一个新的；话题的对话则被归档，由一个新的空对话接管这个话题，和 Paseo 自己的 `/clear` 一样。`!compact` 运行 harness 自己的压缩（Claude Code、Codex、pi 和 Antigravity 上都是 `/compact`），完成后回复；harness 报告了压缩前的大小时会一并给出。这两个命令在上述 harness 上都有效。`!voice` 见[语音回复](#语音回复)。Slack 会把开头的 `/` 当作自己的命令，并且禁止在话题里用斜杠命令，所以用 `!`。
+- **会话命令**，作为整条消息输入（如果 bot 还不在频道话题里，要在 @ 之后输入），只作用于这条私信或这个话题背后的对话：`!new`（也可以 `!clear`、`!reset`）重新开始：顶层私信对话被归档，你的下一条私信开一个新的；话题的对话则被归档，由一个新的空对话接管这个话题，和 Paseo 自己的 `/clear` 一样。`!compact` 运行 harness 自己的压缩（Claude Code、Codex、pi 和 Antigravity 上都是 `/compact`），完成后回复；harness 报告了压缩前的大小时会一并给出。这两个命令在上述 harness 上都有效。`!voice`（飞书里是 `/voice`）见[语音回复](#语音回复)。Slack 会把开头的 `/` 当作自己的命令，并且禁止在话题里用斜杠命令，所以用 `!`。
 - 从 Slack 发起的一轮在等待权限时，bot 会发一行"⏸ Waiting for approval in Paseo: <工具>"。请在 Paseo 里批准；Slack 里没有批准或拒绝按钮。
 - **文件**：你发的图片会给模型看；每个文件都保存在 bot 文件夹的 `inbox/slack/` 下（每条消息最多 8 个文件，每个 20 MB），并列给对话。
 - **Worker**：对话把活交给 worker 时，结果稍后会发到同一个私信或话题里，除非你在此期间在 Paseo 应用里打过字。
@@ -24,7 +24,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 可以在飞书私信里和 bot 对话，也可以在群里 @ 它，双方都能收发文件和图片。除以下几点外，都和 Slack 上一样。
 
 - 每个 bot 有自己的飞书应用，扫一次二维码就创建好，也可以选一个已有的应用；扫码的人就是主人。通过长连接收消息，电脑不需要公网地址。
-- 私信、私信里的话题、`stop`、`!new`、`!compact`、While busy、"⏸ Waiting for approval"、worker 结果和闲置归档都和 Slack 一样，对话标题是"[Feishu] DM - …"和"[Feishu] DM thread - …"。
+- 私信、私信里的话题、`stop`、`/new`、`/compact`（`!` 也可以）、While busy、"⏸ Waiting for approval"、worker 结果和闲置归档都和 Slack 一样，对话标题是"[Feishu] DM - …"和"[Feishu] DM thread - …"。
 - 普通回复（引用）留在私信对话里，并带上被引用的消息；只有在话题里回复才会开一个独立对话。
 - **群聊**：主人 @ bot 时，它在那条消息下面开话题回答，对话标题是"[Feishu] #群名 - …"。之后每条消息都要再 @ 它，在话题里也一样，因为飞书只转来 @ 它的消息。别人写的内容，bot 最多能看到你回复的那条消息，或话题的第一条消息；读取更多需要一项敏感权限，插件不申请。
 - 回答以 Markdown 卡片发回。bot 在你消息上的表情：打字（处理中）、绿勾（已回答）、红叉（失败）、灰色划掉的铃铛（已停止）。
@@ -35,8 +35,8 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 
 默认关闭。在 bot 的 Slack 或飞书卡片上打开 **Voice replies** 后，每条回答先发文字，再补发一条语音。语音由同一台电脑上的 MiniMax 语音插件（`paseo-minimax-tts`）合成，费用计入你的 MiniMax 账户。这个插件不是必需的：没有安装，或没有填 API key 时，开关不可用并说明原因。
 
-- `!voice on` 和 `!voice off` 只改当前会话（私信，或一个话题），并会记住。`!voice last` 朗读上一条回复，语音关闭时也可以用。飞书里也可以写成 `/voice …`。
-- 超过约 1,500 字的回复不会自动朗读；关于 `!voice last` 的提示在每个会话里每天最多出现一次。
+- `/voice on` 和 `/voice off` 只改当前会话（私信，或一个话题），并会记住。`/voice last` 朗读上一条回复，语音关闭时也可以用。只发 `/voice` 会说明当前会话的语音状态。在 Slack 里以 `!` 开头。
+- 超过约 1,500 字的回复不会自动朗读；关于 `/voice last` 的提示在每个会话里每天最多出现一次。
 - 报错、等待批准的提示、`NO_REPLY`、命令的回应和定时任务都不朗读。文字从不等待语音；合成失败时，Paseo 会弹出通知。
 - Slack 收到的是 MP3；飞书收到的是原生语音消息，缺少 `ffmpeg` 时改为发送 MP3 文件。
 

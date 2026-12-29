@@ -2,7 +2,7 @@ import type { Download, IncomingFile, IncomingMessage } from "../platform";
 
 // Feishu's message formats, in and out. Only type imports from other files, so `node --test` loads it.
 
-export const FEISHU = { source: "feishu", name: "Feishu" } as const;
+export const FEISHU = { source: "feishu", name: "Feishu", commandPrefix: "/" } as const;
 
 interface Mention {
   /** `@_user_1`: how the text refers to them. */

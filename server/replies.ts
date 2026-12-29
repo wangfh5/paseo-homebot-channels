@@ -42,7 +42,7 @@ function speakReply(run: Running, threads: Iterable<string>, text: string) {
           // At most once a day per conversation: the owner knows by then.
           if (Date.now() - (hintedAt.get(thread) ?? 0) < 86_400_000) return;
           hintedAt.set(thread, Date.now());
-          return await postEach(run, [thread], "🔇 Long replies are not spoken by themselves. Send `!voice last` to hear this one.");
+          return await postEach(run, [thread], `🔇 Long replies are not spoken by themselves. Send \`${platform.commandPrefix}voice last\` to hear this one.`);
         }
         // Asked again each time: `!voice off` also stops what is still waiting.
         const mp3 = wanted() && (await speech(text));

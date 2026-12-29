@@ -65,6 +65,7 @@ export async function toOpus(mp3: string) {
 export class FeishuPlatform implements Platform {
   readonly source = FEISHU.source;
   readonly name = FEISHU.name;
+  readonly commandPrefix = FEISHU.commandPrefix;
   private readonly client: Client;
   private socket: WSClient | null = null;
   private failure: string | null = null;

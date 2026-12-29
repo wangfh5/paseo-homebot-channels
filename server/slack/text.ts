@@ -1,6 +1,7 @@
 // Slack's names, markup and addresses. No relative imports, so `node --test` loads it.
 
-export const SLACK = { source: "slack", name: "Slack" } as const;
+/** Slack keeps a leading "/" for its own commands, hence "!". */
+export const SLACK = { source: "slack", name: "Slack", commandPrefix: "!" } as const;
 
 /** Slack's message markup to plain text: our own mention removed, links as "text (url)", entities decoded. */
 export function normalize(text: string, botUserId: string) {

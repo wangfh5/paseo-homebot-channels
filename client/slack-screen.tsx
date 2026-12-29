@@ -230,7 +230,7 @@ function Manage({ bot, saved, store, run, colors }: StepProps) {
     <>
       <SettingsSwitch label="Connected" value={saved.enabled} onValueChange={(enabled) => void store({ ...saved, enabled })} />
       <WhileBusy platform="Slack" value={saved.activeTurnBehavior ?? "steer"} onChange={(activeTurnBehavior) => void store({ ...saved, activeTurnBehavior })} />
-      <VoiceReplies value={saved.voiceReplies ?? false} onChange={(voiceReplies) => void store({ ...saved, voiceReplies })} />
+      <VoiceReplies commandPrefix="!" value={saved.voiceReplies ?? false} onChange={(voiceReplies) => void store({ ...saved, voiceReplies })} />
       <SettingsAction label="DM the owner from the bot" actionLabel="Send test message" disabled={bot.status.state !== "on"} onPress={run(() => test({ botId: bot.botId }))} />
       <IconAction
         bot={bot}
