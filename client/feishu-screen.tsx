@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Text, View } from "react-native";
 import { type FeishuBot, feishuBotsRpc, feishuCancelRpc, feishuConnectRpc, feishuDisconnectRpc, feishuTestMessageRpc, feishuUpdateRpc } from "../shared/contract";
-import { BotPanel, type Colors, IconAction, Note, WhileBusy, message } from "./common";
+import { BotPanel, type Colors, IconAction, Note, VoiceReplies, WhileBusy, message } from "./common";
 
 /** Settings › Plugins › Homebot channels › Feishu: one card per bot that is live on this host. */
 export function FeishuScreen({ theme }: PluginSurfaceProps) {
@@ -140,6 +140,7 @@ function Manage({ bot, busy, run, colors, settings }: StepProps & { settings: No
     <>
       <SettingsSwitch label="Connected" value={settings.enabled} disabled={busy} onValueChange={(enabled) => run(() => update({ botId, enabled }))()} />
       <WhileBusy platform="Feishu" value={settings.activeTurnBehavior} onChange={(activeTurnBehavior) => run(() => update({ botId, activeTurnBehavior }))()} />
+      <VoiceReplies commandPrefix="/" value={settings.voiceReplies ?? false} disabled={busy} onChange={(voiceReplies) => run(() => update({ botId, voiceReplies }))()} />
       <SettingsAction label="Message the owner from the bot" actionLabel="Send test message" disabled={busy || bot.status.state !== "on"} onPress={run(() => test({ botId }))} />
       <SettingsAction
         label="Delete the app's credentials from this host"

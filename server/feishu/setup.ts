@@ -1,11 +1,13 @@
 import { toDataURL } from "qrcode";
-import type { BotFeishu, FeishuBot, FeishuSettings } from "../../shared/contract";
+import type { BotFeishu, FeishuBot } from "../../shared/contract";
 import { type LiveBot, liveBots } from "../bots";
-import { type PaseoApi, callSelf } from "../handle";
+import type { PaseoApi } from "../handle";
 import { feishuConfig, feishuStatus, log } from "../router";
+import { readSettings, saveBot } from "../settings";
 import { welcome } from "../text";
 import { clientOptions, connectionCount, lark, plainError, setupError } from "./api";
 import { send } from "./platform";
+import { FEISHU } from "./text";
 
 // Connecting a bot by QR code, and the other actions of its Feishu card. The settings hold the app secret, so they
 // are written here and never pass through the client.
@@ -44,7 +46,7 @@ export async function botsOf(paseo: PaseoApi): Promise<FeishuBot[]> {
       name,
       slug,
       status: feishuStatus(botId),
-      settings: cfg ? { enabled: cfg.enabled, activeTurnBehavior: cfg.activeTurnBehavior, appId: cfg.appId, brand: cfg.brand } : null,
+      settings: cfg ? { enabled: cfg.enabled, activeTurnBehavior: cfg.activeTurnBehavior, voiceReplies: cfg.voiceReplies, appId: cfg.appId, brand: cfg.brand } : null,
       setup: setup ? { existing: setup.existing, code: code && { url: code.url, qr: code.qr, expiresInSeconds: Math.max(0, Math.round((code.expiresAt - Date.now()) / 1000)) } } : null,
       error: errors.get(botId),
     };
@@ -53,28 +55,9 @@ export async function botsOf(paseo: PaseoApi): Promise<FeishuBot[]> {
 
 // --- settings
 
-async function readSettings() {
-  const state = (await callSelf("settings.feishu.read", {})) as { status: string; error?: string; revision: string; values: FeishuSettings };
-  if (state.status !== "ready") throw new Error(`the Feishu settings could not be read: ${state.error}`);
-  return state;
-}
+const save = (botId: string, change: (cfg: BotFeishu | undefined) => BotFeishu | undefined) => saveBot("feishu", botId, change);
 
-let writes: Promise<unknown> = Promise.resolve();
-/** Replaces one bot's settings, or removes them when `change` returns undefined. One write at a time: each needs the revision before it. */
-function save(botId: string, change: (cfg: BotFeishu | undefined) => BotFeishu | undefined) {
-  const write = writes.then(async () => {
-    const { revision, values } = await readSettings();
-    const { [botId]: old, ...bots } = values.bots;
-    const cfg = change(old);
-    if (cfg) bots[botId] = cfg;
-    const result = (await callSelf("settings.feishu.write", { revision, values: { bots } })) as { status: string; error?: string };
-    if (result.status !== "saved") throw new Error(result.error);
-  });
-  writes = write.catch(() => {});
-  return write;
-}
-
-export async function update(botId: string, change: Partial<Pick<BotFeishu, "enabled" | "activeTurnBehavior">>) {
+export async function update(botId: string, change: Partial<Pick<BotFeishu, "enabled" | "activeTurnBehavior" | "voiceReplies">>) {
   await save(botId, (cfg) => cfg && { ...cfg, ...change });
   errors.delete(botId);
   return OK;
@@ -135,7 +118,7 @@ export function stopSetups() {
 async function connect(paseo: PaseoApi, bot: LiveBot, setup: Setup) {
   const { existing, abort: { signal } } = setup;
   // Before an app is created: that the settings can be written, and that there is nothing to overwrite.
-  if ((await readSettings()).values.bots[bot.botId]) throw new Error("This bot is already connected");
+  if ((await readSettings("feishu")).values.bots[bot.botId]) throw new Error("This bot is already connected");
   if (signal.aborted) return;
   const app = await lark().registerApp({
     // Without it, Feishu's page offers the owner's apps too, and shows what the chosen one gets added.
@@ -174,7 +157,7 @@ async function connect(paseo: PaseoApi, bot: LiveBot, setup: Setup) {
   await save(bot.botId, () => cfg).catch((error) => {
     throw new Error(`The app could not be saved: ${plainError(error)}. ${retry}`);
   });
-  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome("Feishu", bot.name)}`).catch((error) => {
+  await tellOwner(bot.botId, `Connected to ${bot.name} on Paseo. You are its owner. ${welcome(FEISHU, bot.name)}`).catch((error) => {
     throw new Error(`Connected, but the first message to you failed. Try "Send test message". ${plainError(error)}`);
   });
 }

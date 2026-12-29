@@ -1,8 +1,9 @@
 import { type PluginSurfaceProps, type PluginWorkspacePanelProps, useRpc, useWorkspace } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import type { ComponentType, ReactNode } from "react";
 import { Platform, ScrollView, Text } from "react-native";
-import { type ActiveTurnBehavior, iconRpc } from "../shared/contract";
+import { type ActiveTurnBehavior, iconRpc, voiceStatusRpc } from "../shared/contract";
 import { downloadPng } from "./web";
 
 // What the Slack and Feishu screens share.
@@ -60,6 +61,22 @@ export function WhileBusy({ platform, value, onChange }: { platform: string; val
       hint={`How new ${platform} messages behave mid-turn (harnesses without steer interrupt instead). stop / 停 always interrupts.`}
       value={value}
       options={ACTIVE_TURN_OPTIONS}
+      onValueChange={onChange}
+    />
+  );
+}
+
+/** Can always be turned off, but on only while the MiniMax speech plugin is ready; else it says what is missing. */
+export function VoiceReplies({ commandPrefix: p, value, disabled, onChange }: { commandPrefix: "!" | "/"; value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
+  const status = useRpc(voiceStatusRpc);
+  const { data, error } = useQuery({ queryKey: ["homebot-channels.voice"], queryFn: () => status({}), refetchInterval: 10_000 });
+  const problem = error ? message(error) : data?.problem;
+  return (
+    <SettingsSwitch
+      label="Voice replies"
+      hint={problem ?? `After each reply, also send it as speech, made and billed by your MiniMax speech plugin. ${p}voice on or ${p}voice off changes it for one conversation.`}
+      value={value}
+      disabled={disabled || (!value && (!data || !!problem))}
       onValueChange={onChange}
     />
   );

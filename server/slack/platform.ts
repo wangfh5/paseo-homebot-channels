@@ -12,6 +12,7 @@ type SlackEvent = Partial<Record<"type" | "subtype" | "channel" | "channel_type"
 export class SlackPlatform implements Platform {
   readonly source = SLACK.source;
   readonly name = SLACK.name;
+  readonly commandPrefix = SLACK.commandPrefix;
   private readonly socket: SlackSocket;
 
   constructor(
@@ -105,6 +106,11 @@ export class SlackPlatform implements Platform {
   async upload(channel: string, path: string, threadTs?: string, comment?: string) {
     if (channel.startsWith("#")) throw new Error("Use the channel ID (C…) to post files.");
     return upload(this.cfg.botToken, channel, path, threadTs, comment);
+  }
+
+  /** Slack plays an MP3 in place; apps cannot send its own kind of voice clip. */
+  sendVoice(channel: string, path: string, threadTs?: string) {
+    return this.upload(channel, path, threadTs);
   }
 
   cannotPostHint(error: unknown) {
