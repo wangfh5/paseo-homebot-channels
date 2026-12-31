@@ -4,6 +4,7 @@ import { botsOf, cancelSetup, disconnect, startSetup, stopSetups, testMessage as
 import { capture, closeSelfConnection, currentHandle, onFirstHandle, selfConnectSoon } from "./server/handle";
 import { FEISHU } from "./server/feishu/text";
 import { registerHooks } from "./server/hooks";
+import { withLastingPaseo } from "./server/lasting-paseo";
 import { anyConfigured, botList, link, setNotifications, setSettings, stopAll, sync, testMessage } from "./server/router";
 import { verify } from "./server/slack/api";
 import { SLACK } from "./server/slack/text";
@@ -25,7 +26,8 @@ import {
   voiceStatusRpc,
 } from "./shared/contract";
 
-export default function contribute(server: PluginServerContext) {
+export default function contribute(host: PluginServerContext) {
+  const server = withLastingPaseo(host);
   setNotifications(server.notifications);
 
   // Invalid settings leave every connector off; hooks keep working.
