@@ -172,7 +172,7 @@ Runtime dependencies: `@larksuiteoapi/node-sdk` (pinned) for Feishu and `qrcode`
 npm install
 npm run typecheck
 npm run test:unit
-npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5 (IT_MODEL overrides)
+npm run test:it   # about 10 minutes, real Claude turns on claude-haiku-4-5-20251001 (IT_MODEL overrides)
 npm run test:it:feishu   # about 5 minutes, the same for Feishu
 # The Slack test in two halves at once, every check in one of them, about 6 minutes:
 IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait
@@ -180,7 +180,7 @@ IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait
 
 The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They also need `ffmpeg`. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
-`test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
+`test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5-20251001` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
 `test:it:feishu` does the same under `/tmp/hbc-itf-<pid>` with a fake Feishu (API and long connection) and the fake Slack, one bot on both: DMs, groups, threads, quotes, marks, refused cards, files both ways, scheduled runs (also with Slack off), a worker, `!new` and `!compact`, and that nothing crosses from one platform to the other.
 
