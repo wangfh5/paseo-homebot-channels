@@ -33,7 +33,7 @@ You can talk to a bot in its Feishu DM and @mention it in groups, and send files
 
 ## Voice replies
 
-Off by default. With **Voice replies** on for a bot on Slack or Feishu, each answer is posted as text and then also sent as speech, made by the MiniMax speech plugin (`paseo-minimax-tts`) on the same computer and billed to your MiniMax account. That plugin is optional: without it, or without its API key, the switch is disabled and says why.
+Off by default. With **Voice replies** on for a bot on Slack or Feishu, each answer is posted as text and then also sent as speech, made by the MiniMax speech plugin (`paseo-minimax-tts`, 0.5.0 or later) on the same computer and billed to your MiniMax account. That plugin is optional: without it, or without its API key, the switch is disabled and says why.
 
 - `/voice on` and `/voice off` change it for one conversation (the DM, or one thread) and are remembered. `/voice last` speaks the last reply, also with voice off. `/voice` alone says how it is set here. On Slack they start with `!`.
 - Replies over about 1,500 characters are not spoken by themselves; a hint about `/voice last` comes at most once a day per conversation.

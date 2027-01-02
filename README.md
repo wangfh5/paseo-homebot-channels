@@ -47,7 +47,7 @@ Skip step 3 and paste that app's two tokens in step 4. Turning on Socket Mode fo
 - Send pictures or files; they are saved under the bot's `inbox/slack/`.
 
 <p align="center">
-  <a href="assets/slack-connected.png"><img src="assets/slack-connected.png" alt="Slack settings for Atlas with While busy set to Steer" width="480"></a>
+  <a href="assets/slack-connected.png"><img src="assets/slack-connected.png" alt="Slack settings for Atlas with While busy set to Steer and Voice replies on" width="480"></a>
 </p>
 
 ## Connect a bot to Feishu
@@ -61,7 +61,7 @@ You can talk to the bot in its Feishu DM and @mention it in groups, and send fil
 
 <p align="center">
   <a href="assets/feishu-setup.png"><img src="assets/feishu-setup.png" alt="Feishu card for Researcher with the QR code to scan" width="380" align="middle"></a>
-  <a href="assets/feishu-connected.png"><img src="assets/feishu-connected.png" alt="Feishu settings for Atlas, connected, with While busy set to Steer" width="380" align="middle"></a>
+  <a href="assets/feishu-connected.png"><img src="assets/feishu-connected.png" alt="Feishu settings for Atlas, connected, with While busy set to Steer and Voice replies on" width="380" align="middle"></a>
 </p>
 
 To connect an app you already have, for example after **Disconnect**, press **Use existing app** instead and choose it after scanning; Feishu shows which permissions it adds. Do not take an app that another program or computer uses: one that is connected at that moment is refused, but one that is switched off cannot be told. If the bot sends its first message but never answers yours, open the app in Feishu's developer console and set *Events & Callbacks* to receive events through a long connection.
@@ -84,7 +84,7 @@ To connect an app you already have, for example after **Disconnect**, press **Us
 
 Optional, off by default: after each answer in text, the bot also sends it as speech. The speech is made by the [MiniMax speech](https://github.com/wangfh5/paseo-minimax-tts) plugin on the same computer, with its voice and its settings, and billed to your MiniMax account. Without that plugin everything else works as before.
 
-1. Install MiniMax speech, a version that can speak text for other plugins, and save an API key in its settings.
+1. Install MiniMax speech 0.5.0 or later, the first version that can speak text for other plugins, and save an API key in its settings.
 2. Turn on **Voice replies** on the bot's Slack or Feishu card; each platform has its own switch. While something is missing, the switch is disabled and says what.
 
 | Command (Slack: `!voice …`) | Effect |
@@ -162,7 +162,7 @@ paseo schedule create --name news-weekday --cwd ~/Bots/my-bot \
 | `client/feishu-screen.tsx` | the same two places for Feishu |
 | `client/common.tsx` | what both screens share |
 | `client/web.ts` | web only: renders the bot icon to a PNG download |
-| `test/` | unit tests, the fake Slack and Feishu, and an integration test for each (dev only) |
+| `test/` | unit tests, the fake Slack, Feishu and speech plugin, and an integration test for each platform (dev only) |
 
 Runtime dependencies: `@larksuiteoapi/node-sdk` (pinned) for Feishu and `qrcode` for the QR picture. Slack uses only Node's global `WebSocket` and `fetch`; `ws` is a dev dependency of the fake Slack.
 
@@ -178,7 +178,7 @@ npm run test:it:feishu   # about 5 minutes, the same for Feishu
 IT_PART=1 npm run test:it & IT_PART=2 npm run test:it & wait
 ```
 
-The integration tests need the `paseo` CLI (the same version as the `@getpaseo/client` dev dependency, 0.20.0) and Claude Code signed in on this computer: its turns are real and cost tokens. They also need `ffmpeg`. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
+The integration tests need the `paseo` CLI (0.20.0 or later; last run on 0.23.2) and Claude Code signed in on this computer: its turns are real and cost tokens. They also need `ffmpeg`. They install homebot from `../paseo-homebot`, so clone [paseo-homebot](https://github.com/wangfh5/paseo-homebot) beside this repo or set `HOMEBOT_DIR`.
 
 `test:it` starts a fake Slack (Web API, file downloads and uploads, Socket Mode) on a free port and an isolated daemon under `/tmp/hbc-it-<pid>/ph` with `pluginsEnabled` and its own `daemon.listen`. It installs homebot and this plugin from their folders, drives DMs, long replies, channel threads, files, schedules (including a stopped run) and a worker through the fake, briefly starts a second isolated daemon on the same app to check the split warning, and approves the test model's permission prompts itself (`claude-haiku-4-5-20251001` runs in Always Ask even when Auto is requested). It never touches `~/.paseo` or slack.com, stops the daemon, and deletes the test home and its Claude project folders when done.
 
