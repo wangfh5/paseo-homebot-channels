@@ -18,7 +18,7 @@ const CLIENT = join(PLUGIN, "node_modules/@getpaseo/client/dist");
 const TMP = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const ROOT = `${TMP}/hbc-itf-${process.pid}`;
 const PH = `${ROOT}/ph`;
-const MODEL = process.env.IT_MODEL || "claude-haiku-4-5";
+const MODEL = process.env.IT_MODEL || "claude-haiku-4-5-20251001";
 
 const port = await new Promise((r) => {
   const s = createServer().listen(0, "127.0.0.1", () => {

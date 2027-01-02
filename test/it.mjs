@@ -21,7 +21,7 @@ const TMP = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const ROOT = `${TMP}/hbc-it-${process.pid}`;
 const PH = `${ROOT}/ph`;
 const PH2 = `${ROOT}/ph2`;
-const MODEL = process.env.IT_MODEL || "claude-haiku-4-5";
+const MODEL = process.env.IT_MODEL || "claude-haiku-4-5-20251001";
 const OWNER = "U0OWNER1";
 const BOT_TOKEN = "xoxb-1-test-bot";
 const APP_TOKEN = `xapp-1-${APP_ID}-1-secret`;
