@@ -33,7 +33,7 @@ Homebot Channels 把 Slack 和飞书消息转到 Paseo 原生次对话，沿用 
 
 ## 语音回复
 
-默认关闭。在 bot 的 Slack 或飞书卡片上打开 **Voice replies** 后，每条回答先发文字，再补发一条语音。语音由同一台电脑上的 MiniMax 语音插件（`paseo-minimax-tts`）合成，费用计入你的 MiniMax 账户。这个插件不是必需的：没有安装，或没有填 API key 时，开关不可用并说明原因。
+默认关闭。在 bot 的 Slack 或飞书卡片上打开 **Voice replies** 后，每条回答先发文字，再补发一条语音。语音由同一台电脑上的 MiniMax 语音插件（`paseo-minimax-tts`，0.5.0 或更高版本）合成，费用计入你的 MiniMax 账户。这个插件不是必需的：没有安装，或没有填 API key 时，开关不可用并说明原因。
 
 - `/voice on` 和 `/voice off` 只改当前会话（私信，或一个话题），并会记住。`/voice last` 朗读上一条回复，语音关闭时也可以用。只发 `/voice` 会说明当前会话的语音状态。在 Slack 里以 `!` 开头。
 - 超过约 1,500 字的回复不会自动朗读；关于 `/voice last` 的提示在每个会话里每天最多出现一次。
